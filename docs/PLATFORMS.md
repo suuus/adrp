@@ -94,7 +94,21 @@ adrp pull --registry .github/decisions --destination .github/decisions/imported 
 - marks a version it has seen before `unchanged`, and reports a `conflict` if
   the bytes of an already imported immutable version change upstream;
 - accepts a record only when its standing is granted and the acceptance flags
-  are given; otherwise the snapshot is kept as `needs_review`.
+  are given; otherwise the snapshot is kept as `needs_review`;
+- never accepts a meta-spine: the trust anchor changes only through a reviewed
+  commit to the repository;
+- writes the sidecar before the snapshot, so a concurrent reader never sees an
+  unaccompanied snapshot, and re-imports if an interrupted run left only a
+  sidecar.
+
+Source matching follows path boundaries (`…/sites/sec` does not match
+`…/sites/security`), decodes percent-encoding, and ignores scheme and host case
+and query strings, because Graph returns `webUrl` values encoded.
+
+A version that is already imported is reported `unchanged` and keeps its
+disposition. To accept it later, after a review or a registry fix, remove its
+`vNNN.json` and sidecar and pull again with the acceptance flags, or use
+`adrp import` with the same snapshot paths.
 
 The output is a stable `adrp-pull/v1` JSON document. A conflict or rejection
 exits non-zero, so a scheduled workflow fails loudly.
@@ -153,6 +167,15 @@ shows both alongside the ADRP servers for `~/.copilot/mcp-config.json`.
 All tools are read-only. The service never ratifies, imports or writes Intent
 on behalf of an agent.
 
+- `adrp_autonomy` always answers for the current moment and rejects `as_of`,
+  so a caller cannot step around a `NEVER` by choosing a date. The other tools
+  accept `as_of` for exploration and mark such answers `"hypothetical": true`.
+- If resolution reports any error (for example two meta-spines, or a spine that
+  fails its policy), `adrp_autonomy` returns `UNRESOLVED` unless a `NEVER`
+  applies, and MCP marks `adrp_resolve` results with errors as `isError`.
+- `/readiness` returns 503 until the decision paths exist and hold records;
+  `/liveness` only reports that the process is up.
+
 ```bash
 adrp serve --decisions .github/decisions                      # 127.0.0.1:8088
 ADRP_SERVE_API_KEY=… adrp serve --host 0.0.0.0 \
@@ -162,8 +185,14 @@ ADRP_SERVE_API_KEY=… adrp serve --host 0.0.0.0 \
   --acceptance-basis "Registered source" --accepted-by "adrp service"
 ```
 
-`--pull-every` refreshes from the registered sources in the background and
-keeps serving the last good set if a pull fails. Set `ADRP_SERVE_API_KEY` to
+`--pull-every` (at least 60 seconds) refreshes from the registered sources in
+the background and keeps serving the last good set if a pull fails. The pull
+destination must be inside a `--decisions` path. In Container Apps or App
+Service, ADRP takes Graph tokens from the managed identity
+(`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, optional `AZURE_CLIENT_ID`); grant
+that identity read access to the registered sites. Foundry hosted agents may
+not expose that endpoint: provide `ADRP_GRAPH_TOKEN` from a refreshing source,
+or bake reviewed snapshots into the image and refresh them in CI instead. Set `ADRP_SERVE_API_KEY` to
 require an `x-api-key` header or bearer token on `/mcp` and `/invocations`
 whenever the platform does not authenticate callers for you.
 
@@ -236,10 +265,25 @@ The meta-spine may carry a `ratification_policy`:
 | `signature: required` | Every governed record needs a detached RS256 JWS in `signature_ref`, made by a key pinned in `signing_keys`. |
 | `record_label` | The Purview retention label that `adrp publish` applies. |
 
+Rules that keep the policy honest:
+
+- `identity: entra` requires `signature: required`. Without a signature the
+  identity block is plain JSON that anyone can edit.
+- With `identity: entra`, `ratifier_domain` must be a registered authority or
+  the court domain (compared case-insensitively). An unregistered domain
+  cannot be used to avoid a `ratifier_group`.
+- The policy covers governed records (those with a `governance` block).
+  `verify-signatures` reports an unsigned governed record as `missing` and
+  exits non-zero.
+- Records with duplicate JSON keys are rejected, so every reader sees the
+  bytes that were fingerprinted and signed.
+
 A governed record that fails the policy loses standing and is excluded from
 resolution with the reason. The meta-spine is the trust anchor: it must satisfy
-its own policy, and if it does not, resolution reports an error and ISEE
-preflight stops.
+its own policy, and a new meta-spine version must also satisfy the policy of
+the version it replaces (its predecessor must be in the decision paths). If
+either check fails, resolution reports an error, autonomy answers
+`UNRESOLVED`, and ISEE preflight stops.
 
 ```bash
 # Pin the public key once, in the meta-spine.
@@ -279,6 +323,13 @@ sequenceDiagram
 What the signature covers: the record fingerprint plus the whole ratification
 envelope, including `identity`, except `signature_ref` itself. Editing the
 approval meaning, the ratifier or the identity after signing invalidates it.
+
+The signing input is the record fingerprint plus the envelope, serialised as
+JSON with sorted keys, no insignificant whitespace and UTF-8 characters left
+unescaped (`json.dumps(sort_keys=True, separators=(",", ":"),
+ensure_ascii=False)`). It is not RFC 8785; other verifiers must reproduce this
+form. Pinned keys are not yet tied to domains: any pinned key verifies any
+domain's ratification.
 
 What it does not prove: Entra identity is checked by the client at ratification
 time. The signature, made with a Key Vault key whose use is restricted by Azure

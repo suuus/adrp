@@ -32,13 +32,39 @@ def graph_base() -> str:
     return os.environ.get("ADRP_GRAPH_BASE", "https://graph.microsoft.com/v1.0").rstrip("/")
 
 
+def managed_identity_token(resource: str) -> str | None:
+    """Token from the App Service / Container Apps managed identity endpoint, when present."""
+    endpoint = os.environ.get("IDENTITY_ENDPOINT")
+    header = os.environ.get("IDENTITY_HEADER")
+    if not endpoint or not header:
+        return None
+    query = {"resource": resource, "api-version": "2019-08-01"}
+    if os.environ.get("AZURE_CLIENT_ID"):
+        query["client_id"] = os.environ["AZURE_CLIENT_ID"]
+    req = urllib.request.Request(
+        f"{endpoint}?{urllib.parse.urlencode(query)}", headers={"X-IDENTITY-HEADER": header, "Metadata": "true"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            token = json.loads(response.read()).get("access_token")
+    except (urllib.error.URLError, json.JSONDecodeError) as exc:
+        raise RemoteError(f"managed identity token request failed: {exc}") from exc
+    if not isinstance(token, str):
+        raise RemoteError("managed identity returned no access_token")
+    return token
+
+
 def access_token(resource: str) -> str:
+    """Explicit token variable, then managed identity, then the signed-in Azure CLI."""
     explicit = os.environ.get(TOKEN_ENV[resource])
     if explicit:
         return explicit
+    managed = managed_identity_token(resource)
+    if managed:
+        return managed
     az = shutil.which("az")
     if not az:
-        raise RemoteError(f"set {TOKEN_ENV[resource]} or sign in with the Azure CLI (az login)")
+        raise RemoteError(f"set {TOKEN_ENV[resource]}, run with a managed identity, or sign in with the Azure CLI (az login)")
     result = subprocess.run(
         [az, "account", "get-access-token", "--resource", resource, "--query", "accessToken", "-o", "tsv"],
         capture_output=True,

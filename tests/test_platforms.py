@@ -319,6 +319,9 @@ class PlatformTest(unittest.TestCase):
         self.assertIn("adrp pull", result["candidates"][0]["next"])
         lookalike = self.ok("discover", "--registry", str(self.decisions), "--candidate", f"{self.security}-evil/SEC-001.json", "--as-of", AS_OF)
         self.assertEqual(lookalike["candidates"][0]["status"], "unregistered")
+        encoded = self.security.replace("http://127.0.0.1", "HTTP://127.0.0.1").replace("Decisions", "Decisions%20") + "/x.json?web=1"
+        self.azure.files.clear()
+        self.assertEqual(self.ok("discover", "--registry", str(self.decisions), "--candidate", encoded.replace("%20", ""), "--as-of", AS_OF)["candidates"][0]["status"], "registered_candidate")
 
     def test_pull_from_registered_local_folder_writes_sidecar_before_snapshot(self) -> None:
         mirror = self.root / "mirror" / "security"
@@ -334,15 +337,32 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(imported["local_disposition"], "needs_review")
         self.assertEqual(json.loads((destination / "SEC-001" / "v001.source.json").read_text())["source_uri"], f"{self.security}/SEC-001.json")
 
+        # An interrupted import leaves only the sidecar; the next pull imports again instead of reporting unchanged.
+        (destination / "SEC-001" / "v001.json").unlink()
+        again = self.ok("pull", "--registry", str(self.decisions), "--destination", str(destination), "--authority", "security", "--as-of", AS_OF)
+        self.assertEqual(again["results"][0]["status"], "imported")
+        self.assertTrue((destination / "SEC-001" / "v001.json").exists())
+
+        # A meta-spine is never accepted through a pull, even with every acceptance flag.
+        (mirror / "SPINE-001.json").write_text((self.decisions / "SPINE-001.v001.json").read_text())
+        spine_pull = self.ok(
+            "pull", "--registry", str(self.decisions), "--destination", str(self.root / "elsewhere"), "--authority", "security",
+            "--confirm-scope", "--accept-authority", "--acceptance-basis", "b", "--accepted-by", "a", "--as-of", AS_OF,
+        )
+        spine_result = next(item for item in spine_pull["results"] if item.get("decision_id") == "SPINE-001")
+        self.assertNotEqual(spine_result.get("local_disposition"), "accepted")
+
     def test_identity_signature_policy_and_publish(self) -> None:
         jwk = self.ok("keys", "export", "--key-id", self.azure.kid)
         policy = {"identity": "entra", "signature": "required", "signing_keys": [jwk], "record_label": "ISEE Decision Record"}
         signed = ["--verify-identity", "entra", "--sign-key", self.azure.kid]
-        self.constitution(*signed, policy=policy)
+        self.constitution(*signed, "--ratifier-domain", "business", policy=policy)
         with_registry = [*signed, "--registry", str(self.decisions)]
 
         record = self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]), never=["Disable MFA"])
-        result = self.ratify(record, *with_registry, confirmed_by=USER)
+        unregistered = self.ratify(record, *with_registry, confirmed_by=USER)
+        self.assertIn("--ratifier-domain audit is not a registered authority or court", unregistered.stderr)
+        result = self.ratify(record, *with_registry, "--ratifier-domain", "Business", confirmed_by=USER)
         self.assertEqual(result.returncode, 0, result.stderr)
         ratified = json.loads((self.decisions / "SEC-001.v001.json").read_text())
         self.assertEqual(ratified["ratification"]["identity"]["group_id"], None)
@@ -373,6 +393,7 @@ class PlatformTest(unittest.TestCase):
         reasons = {item["decision_id"]: item["reasons"] for item in resolution["excluded"]}
         self.assertIn("invalid signature: signature does not verify", reasons["SEC-001"])
         self.assertIn("identity not verified: the ratifier has no Entra identity", reasons["SEC-006"])
+        self.assertIn("ratifier domain audit is not a registered authority or court", reasons["SEC-006"])
         self.assertIn("unsigned: the ratification policy requires a Key Vault signature", reasons["SEC-006"])
         self.assertIn("BIZ-001", {item["decision_id"] for item in resolution["active"]})
         signatures = self.run_cli("verify-signatures", str(self.decisions), "--registry", str(self.decisions), "--as-of", AS_OF)
@@ -384,6 +405,15 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(self.azure.files[published["web_url"]], (self.decisions / "BIZ-001.json").read_bytes())
         refused = self.run_cli("publish", "--target", str(self.decisions / "SEC-006.json"), "--registry", str(self.decisions))
         self.assertIn("ratification policy", refused.stderr)
+
+        # A new meta-spine version must satisfy the policy of the one it replaces.
+        takeover = self.draft("SPINE-001", self.registry({"identity": "asserted", "signature": "none", "signing_keys": [], "record_label": None}))
+        takeover["record_version"] = 2
+        self.assertEqual(self.ratify(takeover, "--ratifier-domain", "security", output=self.decisions / "SPINE-001.v002.json").returncode, 0)
+        resolution = self.run_cli("resolve", str(self.decisions), "--scope", SCOPE, "--as-of", AS_OF)
+        self.assertIn("is not ratified under the policy of v1", resolution.stdout)
+        blocked = json.loads(self.run_cli("autonomy", str(self.decisions), "--scope", SCOPE, "--action", "Rotate keys", "--as-of", AS_OF).stdout)
+        self.assertEqual(blocked["outcome"], "UNRESOLVED")
 
     def test_service_speaks_foundry_invocations_and_mcp(self) -> None:
         self.constitution()
@@ -402,7 +432,7 @@ class PlatformTest(unittest.TestCase):
         for _ in range(100):
             try:
                 with urllib.request.urlopen(f"{base}/readiness") as response:
-                    self.assertEqual(json.loads(response.read()), {"status": "ready"})
+                    self.assertEqual(json.loads(response.read())["status"], "ready")
                 break
             except OSError:
                 time.sleep(0.05)
@@ -419,8 +449,11 @@ class PlatformTest(unittest.TestCase):
                     return exc.code, json.loads(exc.read() or b"null")
 
         self.assertEqual(post("/invocations", {"operation": "tools"}, key=None)[0], 401)
-        status, decision = post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA", "as_of": AS_OF})
+        status, decision = post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA"})
         self.assertEqual((status, decision["outcome"]), (200, "NEVER"))
+        self.assertEqual(post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA", "as_of": "2020-01-01T00:00:00Z"})[0], 400)
+        self.assertTrue(post("/invocations", {"operation": "resolve", "scope": SCOPE, "as_of": AS_OF})[1]["hypothetical"])
+        self.assertEqual(post("/mcp", [])[1]["error"]["code"], -32600)
         self.assertEqual(post("/invocations", {"operation": "autonomy", "scope": SCOPE})[0], 400)
         self.assertEqual(post("/invocations", {"operation": "registry"})[1]["registry"], "SPINE-001")
 
@@ -429,7 +462,7 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(post("/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"})[0], 202)
         tools = post("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})[1]["result"]["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {"adrp_resolve", "adrp_autonomy", "adrp_registry", "adrp_discover"})
-        call = post("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "adrp_autonomy", "arguments": {"scope": SCOPE, "action": "Deploy", "as_of": AS_OF}}})[1]
+        call = post("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "adrp_autonomy", "arguments": {"scope": SCOPE, "action": "Deploy"}}})[1]
         self.assertEqual(call["result"]["structuredContent"]["outcome"], "UNRESOLVED")
         process.terminate()
         self.assertEqual(process.wait(timeout=5), 0)
@@ -439,12 +472,14 @@ class PlatformTest(unittest.TestCase):
             stdin="\n".join(json.dumps(message) for message in [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": [1]},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "adrp_resolve", "arguments": {"scope": SCOPE, "as_of": AS_OF}}},
             ]) + "\n",
         )
         replies = [json.loads(line) for line in stdio.stdout.splitlines()]
-        self.assertEqual([reply["id"] for reply in replies], [1, 2])
-        self.assertEqual(replies[1]["result"]["structuredContent"]["summary"]["active_records"], 3)
+        self.assertEqual([reply["id"] for reply in replies], [1, 9, 2])
+        self.assertEqual(replies[1]["error"]["code"], -32602)
+        self.assertEqual(replies[2]["result"]["structuredContent"]["summary"]["active_records"], 3)
 
 
 if __name__ == "__main__":

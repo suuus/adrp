@@ -164,10 +164,24 @@ def read_record(path: Path) -> dict[str, Any]:
     return value
 
 
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise json.JSONDecodeError(f"duplicate key {key!r}", "", 0)
+        value[key] = item
+    return value
+
+
+def load_json_bytes(raw: bytes) -> Any:
+    """Parse JSON, refusing duplicate keys so every reader sees the bytes that were fingerprinted and signed."""
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=reject_duplicate_keys)
+
+
 def read_record_bytes(path: Path) -> tuple[dict[str, Any], bytes]:
     try:
         raw = path.read_bytes()
-        value = json.loads(raw.decode("utf-8"))
+        value = load_json_bytes(raw)
     except FileNotFoundError as exc:
         raise DecisionRecordError(f"file not found: {path}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -197,19 +211,24 @@ def atomic_create(path: Path, content: str) -> None:
 
 
 def atomic_create_bytes(path: Path, content: bytes) -> None:
+    """Create an immutable file all at once: readers never see it half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    except FileExistsError as exc:
-        raise DecisionRecordError(f"refusing to overwrite immutable artifact: {path}") from exc
+    if path.exists():
+        raise DecisionRecordError(f"refusing to overwrite immutable artifact: {path}")
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temp_path = Path(temp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
+        os.chmod(temp_path, 0o644)
+        try:
+            os.link(temp_path, path)
+        except FileExistsError as exc:
+            raise DecisionRecordError(f"refusing to overwrite immutable artifact: {path}") from exc
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def exact_keys(value: Any, keys: set[str], label: str) -> dict[str, Any]:
@@ -332,6 +351,10 @@ def validate_ratification_policy(value: Any) -> None:
     fail(
         policy["signature"] == "none" or bool(kids),
         f"{label}.signing_keys must pin at least one key when signatures are required",
+    )
+    fail(
+        policy["identity"] != "entra" or policy["signature"] == "required",
+        f"{label}: identity entra requires signature required; an unsigned identity block is only asserted",
     )
 
 
@@ -908,10 +931,20 @@ def discover_json_files(targets: list[str]) -> list[Path]:
     return sorted(files)
 
 
+def canonical_location(location: str) -> str:
+    """Compare locations the way SharePoint does: decoded path, case-insensitive scheme and host, no query."""
+    parsed = urllib.parse.urlsplit(location)
+    if not parsed.scheme or not parsed.netloc:
+        return urllib.parse.unquote(location).rstrip("/")
+    path = urllib.parse.unquote(parsed.path).rstrip("/")
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}"
+
+
 def under_source(location: str, prefix: str) -> bool:
     """True when location is the registered source or inside it, on a path boundary."""
-    root = prefix.rstrip("/")
-    return location.rstrip("/") == root or location.startswith(root + "/")
+    root = canonical_location(prefix)
+    value = canonical_location(location)
+    return value == root or value.startswith(root + "/")
 
 
 def adjacent_source_path(record_path: Path) -> Path:
@@ -1089,6 +1122,32 @@ def apply_governance(
     return summary
 
 
+def spine_succession_problems(versions: list[dict[str, Any]]) -> str | None:
+    """A new meta-spine version must satisfy the ratification policy of the version it replaces."""
+    current = versions[0]
+    if len(versions) < 2 or (current.get("governance") or {}).get("kind") != "meta-spine":
+        return None
+    previous = versions[1]
+    registry = (previous.get("governance") or {}).get("registry") or {}
+    if not registry.get("ratification_policy"):
+        return None
+    problems = policy_problems(current, registry)
+    if not problems:
+        return None
+    return (
+        f"registry {current['decision_id']} v{current['record_version']} is not ratified under the policy of "
+        f"v{previous['record_version']}: " + "; ".join(problems)
+    )
+
+
+def ratifier_groups(registry: dict[str, Any]) -> dict[str, str | None]:
+    """Registered ratifying domains (authorities and the court), normalised, with their Entra group."""
+    groups = {normalize_text(item["domain"]): item.get("ratifier_group") for item in registry["authorities"]}
+    if registry.get("court_domain"):
+        groups.setdefault(normalize_text(registry["court_domain"]), None)
+    return groups
+
+
 def policy_problems(entry: dict[str, Any], registry: dict[str, Any]) -> list[str]:
     """Reasons a governed record fails the registry's ratification policy."""
     policy = registry.get("ratification_policy")
@@ -1098,11 +1157,13 @@ def policy_problems(entry: dict[str, Any], registry: dict[str, Any]) -> list[str
     problems: list[str] = []
     if policy["identity"] == "entra":
         identity = ratification.get("identity")
-        groups = {
-            authority["domain"]: authority.get("ratifier_group")
-            for authority in registry["authorities"]
-        }
-        required_group = groups.get(ratification.get("ratifier_domain"))
+        groups = ratifier_groups(registry)
+        domain = normalize_text(ratification.get("ratifier_domain") or "")
+        required_group = groups.get(domain)
+        if domain not in groups:
+            problems.append(
+                f"ratifier domain {ratification.get('ratifier_domain')} is not a registered authority or court"
+            )
         if not identity:
             problems.append("identity not verified: the ratifier has no Entra identity")
         elif required_group and identity["group_id"] != required_group:
@@ -1490,6 +1551,9 @@ def resolve_records(
             reverse=True,
         )
         selected[decision_id] = ordered[0]
+        succession = spine_succession_problems(ordered)
+        if succession:
+            errors.append({"path": ordered[0]["path"], "error": succession})
         if len(ordered) > 1:
             warnings.append(
                 {
@@ -1875,8 +1939,10 @@ def perform_import(
     assessment = assess_record(record, as_of)
     timestamp(retrieved_at, "retrieved_at")
     standing = import_standing(record, candidate, source_uri, registry, as_of) if registry else None
+    is_spine = (record.get("governance") or {}).get("kind") == "meta-spine"
     accepted = (
         assessment["eligibility"] == "eligible"
+        and not is_spine  # the trust anchor changes only through a reviewed local commit
         and confirm_scope
         and accept_authority
         and (standing is None or standing["standing"] == "granted")
@@ -2121,8 +2187,10 @@ def entra_identity(confirmed_by: str, ratifier_domain: str | None, registry: dic
     )
     group = None
     if registry:
-        groups = {item["domain"]: item.get("ratifier_group") for item in registry["authorities"]}
-        group = groups.get(ratifier_domain)
+        groups = ratifier_groups(registry)
+        domain = normalize_text(ratifier_domain or "")
+        fail(domain in groups, f"--ratifier-domain {ratifier_domain} is not a registered authority or court")
+        group = groups[domain]
         if group:
             fail(group in client.member_of([group]), f"the ratifier is not in the {ratifier_domain} ratifier group")
     return {
@@ -2224,7 +2292,7 @@ def pull_sources(
             outcome: dict[str, Any] = {"source_uri": item["uri"]}
             try:
                 raw = item["fetch"]()
-                record = json.loads(raw.decode("utf-8"))
+                record = load_json_bytes(raw)
                 if not isinstance(record, dict) or record.get("schema_version") != SCHEMA_VERSION:
                     results.append({**outcome, "status": "skipped", "reason": "not an ADRP decision record"})
                     continue
@@ -2232,6 +2300,11 @@ def pull_sources(
                 outcome.update(decision_id=record["decision_id"], record_version=record["record_version"])
                 digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
                 known = existing.get((record["record_id"], str(record["record_version"])))
+                if known and not known[0].with_name(known[0].name.replace(".source.json", ".json")).exists():
+                    # A sidecar left behind by an interrupted import: discard it and import again.
+                    if not dry_run:
+                        known[0].unlink(missing_ok=True)
+                    known = None
                 if known:
                     sidecar_path, metadata = known
                     if metadata["source_digest"] != digest:
@@ -2320,7 +2393,7 @@ def discover(registry_targets: list[str], values: list[Any], as_of: datetime) ->
     """Classify discovery hits against the registry. Discovery never creates Intent."""
     _, registry, resolution = active_registry(registry_targets, as_of)
     imported = {
-        metadata["source_uri"]: metadata["local_disposition"]
+        canonical_location(metadata["source_uri"]): metadata["local_disposition"]
         for target in registry_targets
         for _, metadata in imported_sidecars(Path(target)).values()
     }
@@ -2337,10 +2410,11 @@ def discover(registry_targets: list[str], values: list[Any], as_of: datetime) ->
             results.append({**candidate, "status": "unregistered", "reason": "not under a registered source; it cannot become Intent"})
             continue
         _, domain, prefix = max(matches)
-        if url in imported:
-            results.append({**candidate, "status": "already_imported", "authority": domain, "local_disposition": imported[url]})
+        if canonical_location(url) in imported:
+            results.append({**candidate, "status": "already_imported", "authority": domain, "local_disposition": imported[canonical_location(url)]})
             continue
-        folder = url.rsplit("/", 1)[0] if url.lower().endswith(".json") else url
+        path = urllib.parse.urlsplit(url).path or url
+        folder = url.rsplit("/", 1)[0] if path.lower().endswith(".json") else url
         results.append(
             {
                 **candidate,
@@ -2413,7 +2487,9 @@ def keys_export_command(args: argparse.Namespace) -> int:
 
 def verify_signatures_command(args: argparse.Namespace) -> int:
     _, registry, _ = active_registry(args.registry, assessment_time(args.as_of))
-    keys = (registry.get("ratification_policy") or {}).get("signing_keys", [])
+    policy = registry.get("ratification_policy") or {}
+    keys = policy.get("signing_keys", [])
+    required_signature = policy.get("signature") == "required"
     results = []
     for path in discover_json_files(args.target):
         try:
@@ -2424,7 +2500,8 @@ def verify_signatures_command(args: argparse.Namespace) -> int:
             continue
         reference = record["ratification"].get("signature_ref")
         if not reference:
-            results.append({"path": str(path), "decision_id": record["decision_id"], "status": "unsigned"})
+            required = required_signature and "governance" in record
+            results.append({"path": str(path), "decision_id": record["decision_id"], "status": "missing" if required else "unsigned"})
             continue
         try:
             kid = signing.verify(reference, signing.signing_input(fingerprint(record), record["ratification"]), keys)
@@ -2432,7 +2509,7 @@ def verify_signatures_command(args: argparse.Namespace) -> int:
         except signing.SignatureError as exc:
             results.append({"path": str(path), "decision_id": record["decision_id"], "status": "invalid", "reason": str(exc)})
     print(json.dumps({"schema_version": "adrp-signatures/v1", "results": results}, ensure_ascii=False, indent=2))
-    return 1 if any(item["status"] == "invalid" for item in results) else 0
+    return 1 if any(item["status"] in {"invalid", "missing"} for item in results) else 0
 
 
 # --- Resolution service -------------------------------------------------------------------
@@ -2451,19 +2528,27 @@ def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
             raise server.ToolError("scope must be non-empty text")
         return scope
 
+    def labelled(result: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
+        if arguments.get("as_of") is not None:
+            result["hypothetical"] = True  # not what applies now
+        return result
+
     def resolve_tool(arguments: dict[str, Any]) -> Any:
-        return resolve_records(decisions, as_of=moment(arguments), scopes=[scope_of(arguments)])
+        return labelled(resolve_records(decisions, as_of=moment(arguments), scopes=[scope_of(arguments)]), arguments)
 
     def autonomy_tool(arguments: dict[str, Any]) -> Any:
+        # Permission is always answered for now; a chosen moment could step around a NEVER.
+        if "as_of" in arguments:
+            raise server.ToolError("adrp_autonomy answers for the current moment only; use adrp_resolve with as_of to explore")
         action = arguments.get("action")
         if not isinstance(action, str) or not action.strip():
             raise server.ToolError("action must be non-empty text")
-        return evaluate_autonomy(decisions, scope_of(arguments), action, moment(arguments))
+        return evaluate_autonomy(decisions, scope_of(arguments), action, assessment_time(None))
 
     def registry_tool(arguments: dict[str, Any]) -> Any:
         spine, registry, _ = active_registry(decisions, moment(arguments))
         policy = registry.get("ratification_policy")
-        return {
+        return labelled({
             "registry": spine["decision_id"],
             "record_fingerprint": spine["record_fingerprint"],
             "enumerated_topic_mode": registry["enumerated_topic_mode"],
@@ -2477,7 +2562,7 @@ def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
                  "signing_kids": [key["kid"] for key in policy["signing_keys"]]}
                 if policy else None
             ),
-        }
+        }, arguments)
 
     def discover_tool(arguments: dict[str, Any]) -> Any:
         candidates = arguments.get("candidates")
@@ -2501,7 +2586,7 @@ def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
                 "Decide whether an agent may take an action: NEVER, ALWAYS_ASK, PROCEED or UNRESOLVED.",
                 {
                     "type": "object",
-                    "properties": {"scope": scope, "action": {"type": "string", "description": "The proposed action, in plain words."}, "as_of": as_of},
+                    "properties": {"scope": scope, "action": {"type": "string", "description": "The proposed action, in plain words."}},
                     "required": ["scope", "action"],
                     "additionalProperties": False,
                 },
@@ -2538,8 +2623,14 @@ def decision_targets(args: argparse.Namespace) -> list[str]:
 
 def serve_command(args: argparse.Namespace) -> int:
     decisions = decision_targets(args)
-    if args.pull_every:
+    if args.pull_every is not None:
+        fail(args.pull_every >= 60, "--pull-every must be at least 60 seconds")
         fail(bool(args.registry_destination), "--pull-every requires --pull-destination")
+        destination = Path(args.registry_destination).resolve()
+        fail(
+            any(destination.is_relative_to(Path(target).resolve()) for target in decisions),
+            "--pull-destination must be inside one of the --decisions paths, or pulled records are never served",
+        )
 
         def refresh() -> None:
             while True:
@@ -2562,7 +2653,17 @@ def serve_command(args: argparse.Namespace) -> int:
                 threading.Event().wait(args.pull_every)
 
         threading.Thread(target=refresh, daemon=True).start()
-    server.serve_http(service_tools(decisions), host=args.host, port=args.port, server_name="adrp", version=VERSION)
+    def ready() -> tuple[bool, str]:
+        missing = [target for target in decisions if not Path(target).exists()]
+        if missing:
+            return False, "decision paths not found: " + ", ".join(missing)
+        if not discover_json_files(decisions):
+            return False, "no decision records to serve"
+        return True, f"{len(decisions)} decision path(s)"
+
+    server.serve_http(
+        service_tools(decisions), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready
+    )
     return 0
 
 
@@ -2641,6 +2742,8 @@ def evaluate_autonomy(targets: list[str], scope: str | list[str], action: str, a
         )
         outcome = "ALWAYS_ASK"
 
+    if resolution["errors"] and outcome != "NEVER":
+        outcome = "UNRESOLVED"
     result = {
         "schema_version": "adrp-autonomy/v1",
         "action": action,
@@ -3043,7 +3146,7 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--decisions", action="append", default=[], help="decision paths; default $ADRP_DECISIONS or .github/decisions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8088)
-    serve.add_argument("--pull-every", type=int, default=0, help="seconds between pulls from registered sources")
+    serve.add_argument("--pull-every", type=int, default=None, help="seconds between pulls from registered sources (at least 60)")
     serve.add_argument("--pull-destination", dest="registry_destination")
     serve.add_argument("--confirm-scope", action="store_true")
     serve.add_argument("--accept-authority", action="store_true")

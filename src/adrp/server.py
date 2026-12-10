@@ -71,6 +71,8 @@ def handle_jsonrpc(tools: dict[str, Tool], message: Any, server_name: str, versi
     if identifier is None:
         return None  # notifications, including notifications/initialized
     params = message.get("params") or {}
+    if not isinstance(params, dict):
+        return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": "params must be an object"}}
     if method == "initialize":
         requested = params.get("protocolVersion")
         result: Any = {
@@ -97,14 +99,41 @@ def handle_jsonrpc(tools: dict[str, Tool], message: Any, server_name: str, versi
             ]
         }
     elif method == "tools/call":
-        payload, error = call_tool(tools, params.get("name", ""), params.get("arguments", {}))
-        result = mcp_result(payload, error=error)
+        arguments = params.get("arguments") or {}
+        if not isinstance(params.get("name"), str) or not isinstance(arguments, dict):
+            return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": "tools/call needs a name and object arguments"}}
+        payload, error = call_tool(tools, params["name"], arguments)
+        # Resolution errors make the answer untrustworthy, even when the tool itself ran.
+        result = mcp_result(payload, error=error or (isinstance(payload, dict) and bool(payload.get("errors"))))
     else:
         return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32601, "message": f"method not found: {method}"}}
     return {"jsonrpc": "2.0", "id": identifier, "result": result}
 
 
-def make_handler(tools: dict[str, Tool], server_name: str, version: str, api_key: str | None):
+def handle_messages(tools: dict[str, Tool], body: Any, server_name: str, version: str) -> Any:
+    """Answer one JSON-RPC message or a batch; one bad message never takes the server down."""
+
+    def one(message: Any) -> dict[str, Any] | None:
+        try:
+            return handle_jsonrpc(tools, message, server_name, version)
+        except Exception as exc:  # defensive: report, keep serving
+            identifier = message.get("id") if isinstance(message, dict) else None
+            return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32603, "message": f"internal error: {type(exc).__name__}"}}
+
+    if isinstance(body, list):
+        if not body:
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "empty batch"}}
+        return [reply for reply in (one(item) for item in body) if reply] or None
+    return one(body)
+
+
+def make_handler(
+    tools: dict[str, Tool],
+    server_name: str,
+    version: str,
+    api_key: str | None,
+    ready: Callable[[], tuple[bool, str]] | None = None,
+):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"{server_name}/{version}"
         protocol_version = "HTTP/1.1"
@@ -133,17 +162,23 @@ def make_handler(tools: dict[str, Tool], server_name: str, version: str, api_key
             return hmac.compare_digest(supplied.encode(), api_key.encode())
 
         def read_json(self) -> Any:
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError as exc:
+                raise ToolError("Content-Length must be an integer") from exc
             if length <= 0 or length > MAX_BODY:
                 raise ToolError("request body must be JSON up to 1 MiB")
             try:
-                return json.loads(self.rfile.read(length))
-            except json.JSONDecodeError as exc:
-                raise ToolError("request body is not valid JSON") from exc
+                return json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ToolError("request body is not valid UTF-8 JSON") from exc
 
         def do_GET(self) -> None:
-            if self.path in {"/readiness", "/liveness", "/health"}:
-                self.send(200, {"status": "ready"})
+            if self.path == "/liveness":
+                self.send(200, {"status": "alive"})
+            elif self.path in {"/readiness", "/health"}:
+                ok, detail = ready() if ready else (True, "ready")
+                self.send(200 if ok else 503, {"status": "ready" if ok else "not_ready", "detail": detail})
             elif self.path == "/mcp":
                 self.send(405, {"error": "use POST for MCP"}, {"Allow": "POST"})
             else:
@@ -162,11 +197,7 @@ def make_handler(tools: dict[str, Tool], server_name: str, version: str, api_key
                 self.send(400, {"error": str(exc)})
                 return
             if self.path.startswith("/mcp"):
-                responses = (
-                    [r for r in (handle_jsonrpc(tools, item, server_name, version) for item in body) if r]
-                    if isinstance(body, list)
-                    else handle_jsonrpc(tools, body, server_name, version)
-                )
+                responses = handle_messages(tools, body, server_name, version)
                 if not responses:
                     self.send(202)
                 else:
@@ -195,9 +226,17 @@ def invoke(tools: dict[str, Tool], body: Any) -> tuple[int, Any]:
     return (400 if error else 200), payload
 
 
-def serve_http(tools: dict[str, Tool], *, host: str, port: int, server_name: str, version: str) -> None:
+def serve_http(
+    tools: dict[str, Tool],
+    *,
+    host: str,
+    port: int,
+    server_name: str,
+    version: str,
+    ready: Callable[[], tuple[bool, str]] | None = None,
+) -> None:
     api_key = os.environ.get("ADRP_SERVE_API_KEY") or None
-    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key))
+    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key, ready))
 
     def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
@@ -226,11 +265,7 @@ def serve_stdio(tools: dict[str, Tool], *, server_name: str, version: str) -> No
         except json.JSONDecodeError:
             response: Any = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         else:
-            response = (
-                [r for r in (handle_jsonrpc(tools, item, server_name, version) for item in message) if r]
-                if isinstance(message, list)
-                else handle_jsonrpc(tools, message, server_name, version)
-            )
+            response = handle_messages(tools, message, server_name, version)
         if response:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()

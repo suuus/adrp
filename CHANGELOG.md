@@ -29,10 +29,31 @@ All notable changes to ADRP will be documented here.
 - `Dockerfile`, `deploy/foundry/azure.yaml`, `deploy/mcp/copilot-mcp-config.json`,
   `docs/PLATFORMS.md`, and the `adrp-discover` skill.
 
+### Changed
+
+- Source matching follows path boundaries and compares decoded,
+  case-normalised URLs (also for `adrp import --registry`).
+- Immutable files are written to a temporary file and linked into place, and
+  imports write the sidecar first, so concurrent readers never see partial or
+  unaccompanied snapshots.
+- Records with duplicate JSON keys are rejected.
+- `adrp autonomy` returns `UNRESOLVED` (unless `NEVER` applies) when
+  resolution has errors.
+
+### Security
+
+- A new meta-spine version must satisfy its predecessor's ratification policy,
+  and pulls never accept a meta-spine.
+- With `identity: entra`, the ratifier domain must be registered, and the
+  policy must also require signatures.
+- The service's `adrp_autonomy` tool ignores caller-chosen moments; MCP input
+  is validated per message; `/readiness` reflects whether records are served.
+
 ### Compatibility
 
 - Still dependency-free. Records and registries without a
-  `ratification_policy` behave exactly as in 0.3.0.
+  `ratification_policy` behave as in 0.3.0, except that duplicate JSON keys
+  are now rejected and autonomy fails closed on resolution errors.
 
 ## 0.3.0 - 2026-12-10
 
