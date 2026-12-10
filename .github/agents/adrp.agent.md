@@ -29,7 +29,8 @@ ratification, or immutable creation.
 |---|---|
 | Turn prose, policy, or a confirmed choice into a record | `adrp-write` |
 | Explain or assess a record | `adrp-read` |
-| Preserve or locally adopt an external record | `adrp-import` |
+| Preserve or locally adopt an external record, or pull registered SharePoint sources | `adrp-import` |
+| Find decision documents with Work IQ or the M365 SharePoint MCP server | `adrp-discover` |
 | Assess source or intent quality with CAFE(S) | `adrp-quality` |
 | Determine which records apply or whether an action is allowed | `adrp-resolve` |
 | Review and approve a draft | `adrp-ratify` |
@@ -48,6 +49,7 @@ ratification, or immutable creation.
 - External approval does not establish local applicability.
 - Ratified versions are immutable.
 - `NEVER` outranks `ALWAYS ASK`, which outranks `PROCEED`.
+- Search and discovery results are leads, never Intent.
 - Tool failure is explicit and fail-closed.
 - Never claim specialist legal, security, privacy, or compliance certification.
 

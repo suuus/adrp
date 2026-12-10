@@ -153,6 +153,15 @@ adrp autonomy .github/decisions \
   --scope "production deployments" \
   --action "Deploy while blocking security findings remain"
 adrp graph .github/decisions
+
+# Federated sources and platforms (see docs/PLATFORMS.md)
+adrp pull --registry .github/decisions --destination .github/decisions/imported --dry-run
+adrp discover --registry .github/decisions --candidates-file hits.json
+adrp ratify … --registry .github/decisions --verify-identity entra --sign-key <key id>
+adrp verify-signatures .github/decisions --registry .github/decisions
+adrp publish --target .github/decisions/SEC-014.v001.json --registry .github/decisions
+adrp serve --decisions .github/decisions        # Foundry invocations + MCP on :8088
+adrp mcp --decisions .github/decisions          # MCP over stdio
 ```
 
 Commands intended for agents emit stable JSON contracts. Validation and
@@ -204,6 +213,10 @@ escalates to `ALWAYS_ASK`.
 - [Ape Decision Record Profile 1.0](docs/STANDARD.md) - normative profile.
 - [Federated Intent](docs/FEDERATION.md) - many authorities, one rule of law:
   meta-spine registry, standing, enumerated supremacy, silencing, precedent.
+- [Federated Intent on Microsoft 365 and Foundry](docs/PLATFORMS.md) - pull
+  from SharePoint, discover with Work IQ or the M365 SharePoint MCP server,
+  serve resolution to Foundry, Copilot Studio and M365 Copilot, and ratify
+  with Entra, Key Vault and Purview.
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
 - [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).
 - [Agent integration](docs/AGENT_INTEGRATION.md) - how agents and skills use the
@@ -215,7 +228,7 @@ escalates to `ALWAYS_ASK`.
 
 ## Copilot plugin
 
-The repository includes an ADRP agent and seven focused skills:
+The repository includes an ADRP agent and eight focused skills:
 
 - `adrp-write`
 - `adrp-read`
@@ -224,6 +237,7 @@ The repository includes an ADRP agent and seven focused skills:
 - `adrp-resolve`
 - `adrp-ratify`
 - `adrp-drift`
+- `adrp-discover`
 
 The dependency direction is deliberate:
 

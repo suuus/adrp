@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "adrp": {
+      "type": "local",
+      "command": "adrp",
+      "args": ["mcp", "--decisions", ".github/decisions"],
+      "tools": ["*"]
+    },
+    "adrp-remote": {
+      "type": "http",
+      "url": "https://<your-adrp-service>/mcp",
+      "headers": { "x-api-key": "${ADRP_SERVE_API_KEY}" },
+      "tools": ["*"]
+    },
+    "workiq": {
+      "type": "local",
+      "command": "npx",
+      "args": ["-y", "@microsoft/workiq", "mcp"],
+      "tools": ["*"]
+    },
+    "m365-sharepoint": {
+      "type": "http",
+      "url": "https://agent365.svc.cloud.microsoft/agents/tenants/<tenant-id>/servers/mcp_SharePointRemoteServer",
+      "tools": ["*"]
+    }
+  }
+}

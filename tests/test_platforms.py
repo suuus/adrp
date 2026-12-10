@@ -1,0 +1,451 @@
+import base64
+import hashlib
+import json
+import os
+import random
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from test_cli import draft_record
+from test_governance import spine, statute
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "src" / "adrp" / "cli.py"
+AS_OF = "2026-10-02T12:00:00Z"
+SCOPE = "customer platform"
+USER = "ratifier@contoso.example"
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def probable_prime(bits: int, rng: random.Random) -> int:
+    while True:
+        candidate = rng.getrandbits(bits) | (1 << (bits - 1)) | 1
+        if all(candidate % p for p in (3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)):
+            d, r = candidate - 1, 0
+            while d % 2 == 0:
+                d, r = d // 2, r + 1
+            for _ in range(16):
+                x = pow(rng.randrange(2, candidate - 1), d, candidate)
+                if x in (1, candidate - 1):
+                    continue
+                for _ in range(r - 1):
+                    x = pow(x, 2, candidate)
+                    if x == candidate - 1:
+                        break
+                else:
+                    break
+            else:
+                return candidate
+
+
+def rsa_key(seed: int) -> tuple[int, int, int]:
+    rng = random.Random(seed)
+    e = 65537
+    while True:
+        p, q = probable_prime(512, rng), probable_prime(512, rng)
+        phi = (p - 1) * (q - 1)
+        if p != q and phi % e:
+            return p * q, e, pow(e, -1, phi)
+
+
+class FakeAzure:
+    """Just enough of Microsoft Graph and Key Vault to exercise ADRP end to end."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}  # web url -> bytes
+        self.labels: dict[str, str] = {}
+        self.folders: dict[str, str] = {}
+        self.items: dict[str, str] = {}
+        self.groups = {"grp-security"}
+        self.user = USER
+        n, e, d = rsa_key(7)
+        self.key = {"n": n, "e": e, "d": d}
+        handler = self.handler()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.kid = f"{self.base}/keys/adrp/v1"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+
+    def env(self) -> dict[str, str]:
+        host = self.base.removeprefix("http://")
+        return {
+            "ADRP_GRAPH_BASE": f"{self.base}/v1.0",
+            "ADRP_GRAPH_TOKEN": "graph-token",
+            "ADRP_KEYVAULT_TOKEN": "vault-token",
+            "ADRP_KEYVAULT_INSECURE_HOSTS": host,
+        }
+
+    def handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def reply(self, payload: Any, status: int = 200, raw: bytes | None = None) -> None:
+                body = raw if raw is not None else json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def body(self) -> bytes:
+                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+            def item_id(self, url: str) -> str:
+                return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+            def do_GET(self) -> None:
+                path = urllib.parse.unquote(self.path.split("?")[0])
+                prefix = "/v1.0/drives/drive1/items/"
+                if path.startswith("/v1.0/shares/u!"):
+                    token = path.split("/")[3][2:]
+                    url = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+                    fake.folders[self.item_id(url)] = url
+                    self.reply({"id": self.item_id(url), "folder": {}, "parentReference": {"driveId": "drive1"}, "webUrl": url})
+                elif path.startswith(prefix) and path.endswith("/children"):
+                    folder = fake.folders[path[len(prefix):-len("/children")]]
+                    items = []
+                    for url, content in sorted(fake.files.items()):
+                        if url.rsplit("/", 1)[0] == folder:
+                            fake.items[self.item_id(url)] = url
+                            items.append({
+                                "id": self.item_id(url),
+                                "name": url.rsplit("/", 1)[1],
+                                "file": {},
+                                "webUrl": url,
+                                "eTag": f'"{hashlib.sha256(content).hexdigest()[:8]}"',
+                                "@microsoft.graph.downloadUrl": f"{fake.base}/download/{self.item_id(url)}",
+                            })
+                    self.reply({"value": items})
+                elif path.startswith("/download/"):
+                    self.reply(None, raw=fake.files[fake.items[path.rsplit("/", 1)[1]]])
+                elif path == "/v1.0/me":
+                    self.reply({"id": "oid-1", "userPrincipalName": fake.user, "displayName": "Ratifier"})
+                elif path == "/v1.0/organization":
+                    self.reply({"value": [{"id": "tenant-1"}]})
+                elif path == "/keys/adrp/v1":
+                    key = fake.key
+                    size = (key["n"].bit_length() + 7) // 8
+                    self.reply({"key": {"kid": fake.kid, "kty": "RSA", "n": b64url(key["n"].to_bytes(size, "big")), "e": b64url(key["e"].to_bytes(3, "big"))}})
+                else:
+                    self.reply({"error": path}, 404)
+
+            def do_POST(self) -> None:
+                path = self.path.split("?")[0]
+                payload = json.loads(self.body() or b"{}")
+                if path == "/v1.0/me/checkMemberGroups":
+                    self.reply({"value": [group for group in payload["groupIds"] if group in fake.groups]})
+                elif path == "/keys/adrp/v1/sign":
+                    if self.headers.get("Authorization") != "Bearer vault-token":
+                        self.reply({"error": "auth"}, 401)
+                        return
+                    digest = base64.urlsafe_b64decode(payload["value"] + "==")
+                    key = fake.key
+                    size = (key["n"].bit_length() + 7) // 8
+                    info = bytes.fromhex("3031300d060960864801650304020105000420") + digest
+                    encoded = b"\x00\x01" + b"\xff" * (size - len(info) - 3) + b"\x00" + info
+                    signature = pow(int.from_bytes(encoded, "big"), key["d"], key["n"]).to_bytes(size, "big")
+                    self.reply({"kid": fake.kid, "value": b64url(signature)})
+                else:
+                    self.reply({"error": path}, 404)
+
+            def do_PUT(self) -> None:
+                path = urllib.parse.unquote(self.path.split("?")[0])
+                folder_id, name = path[len("/v1.0/drives/drive1/items/"):].removesuffix(":/content").split(":/", 1)
+                url = f"{fake.folders[folder_id]}/{name}"
+                if url in fake.files:
+                    self.reply({"error": "exists"}, 409)
+                    return
+                fake.files[url] = self.body()
+                fake.items[self.item_id(url)] = url
+                self.reply({"id": self.item_id(url), "webUrl": url, "eTag": '"1"'}, 201)
+
+            def do_PATCH(self) -> None:
+                path = urllib.parse.unquote(self.path.split("?")[0])
+                item = path[len("/v1.0/drives/drive1/items/"):-len("/retentionLabel")]
+                fake.labels[fake.items[item]] = json.loads(self.body())["name"]
+                self.reply({"name": fake.labels[fake.items[item]]})
+
+        return Handler
+
+
+class PlatformTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.azure = FakeAzure()
+        self.addCleanup(self.azure.close)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.decisions = self.root / "decisions"
+        self.security = f"{self.azure.base}/sites/security/Decisions"
+        self.business = f"{self.azure.base}/sites/business/Decisions"
+
+    def run_cli(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=ROOT,
+            text=True,
+            input=stdin,
+            capture_output=True,
+            check=False,
+            env={**os.environ, **self.azure.env()},
+        )
+
+    def ok(self, *args: str) -> Any:
+        result = self.run_cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        return json.loads(result.stdout) if result.stdout.strip() else None
+
+    def draft(self, decision_id: str, governance: dict[str, Any], **autonomy: list[str]) -> dict[str, Any]:
+        record = draft_record()
+        record["decision_id"] = decision_id
+        record["record_id"] = str(uuid.uuid4())
+        record["context"]["scope"] = [SCOPE]
+        record["lifecycle"]["expires_at"] = "2027-10-01T00:00:00Z"
+        record["autonomy"] = {"proceed": autonomy.get("proceed", []), "always_ask": [], "never": autonomy.get("never", [])}
+        record["governance"] = governance
+        return record
+
+    def ratify(self, record: dict[str, Any], *extra: str, output: Path | None = None, confirmed_by: str = "independent reviewer") -> subprocess.CompletedProcess[str]:
+        draft = self.root / "drafts" / f"{record['decision_id']}-{uuid.uuid4()}.json"
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(json.dumps(record), encoding="utf-8")
+        output = output or self.decisions / f"{record['decision_id']}.v001.json"
+        return self.run_cli(
+            "ratify", "--target", str(draft), "--output", str(output),
+            "--confirmed-by", confirmed_by, "--approval-meaning", "Approved.",
+            "--context-fingerprint", "sha256:" + "a" * 64, "--confirm-execution-contract",
+            "--ratifier-domain", "audit", "--timestamp", "2026-10-01T08:00:00Z", *extra,
+        )
+
+    def registry(self, policy: dict[str, Any] | None = None) -> dict[str, Any]:
+        value = spine()
+        authorities = value["registry"]["authorities"]
+        authorities[1]["sources"] = [self.security]
+        authorities[1]["ratifier_group"] = "grp-security"
+        authorities[2]["sources"] = [self.business]
+        if policy:
+            value["registry"]["ratification_policy"] = policy
+        return value
+
+    def constitution(self, *extra: str, policy: dict[str, Any] | None = None) -> None:
+        for record in (
+            self.draft("SPINE-001", self.registry(policy)),
+            self.draft("CONST-001", {"kind": "constitution", "altitude": "organisation", "authority_domain": "board", "topics": ["agent autonomy"], "derives_from": ["SPINE-001"]}),
+        ):
+            result = self.ratify(record, *extra, confirmed_by=USER if extra else "independent reviewer")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def publish_remote(self, folder: str, record: dict[str, Any]) -> None:
+        self.azure.files[f"{folder}/{record['decision_id']}.json"] = json.dumps(record).encode()
+
+    def remote_ratified(self, record: dict[str, Any]) -> dict[str, Any]:
+        output = self.root / "remote" / f"{uuid.uuid4()}.json"
+        result = self.ratify(record, output=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(output.read_text())
+
+    def test_pull_imports_registered_sources_and_detects_change(self) -> None:
+        self.constitution()
+        security = self.remote_ratified(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]), never=["Disable MFA"]))
+        trespass = self.remote_ratified(self.draft("BIZ-001", statute("business", ["identity"], ["CONST-001"])))
+        self.publish_remote(self.security, security)
+        self.publish_remote(self.business, trespass)
+        self.azure.files[f"{self.security}/notes.json"] = b'{"hello": "world"}'
+        destination = self.decisions / "imported"
+        common = ["pull", "--registry", str(self.decisions), "--destination", str(destination), "--as-of", AS_OF]
+
+        planned = self.ok(*common, "--dry-run")
+        self.assertEqual(planned["summary"], {"would_import": 2, "skipped": 1})
+        self.assertFalse(destination.exists())
+
+        accept = ["--confirm-scope", "--accept-authority", "--acceptance-basis", "Registered source", "--accepted-by", "platform owner"]
+        pulled = self.ok(*common, *accept)
+        by_id = {item.get("decision_id"): item for item in pulled["results"]}
+        self.assertEqual(by_id["SEC-001"]["local_disposition"], "accepted")
+        self.assertEqual(by_id["BIZ-001"]["local_disposition"], "needs_review")
+        self.assertIn("void: topic identity is enumerated to security", by_id["BIZ-001"]["standing"]["reasons"])
+        self.assertEqual(json.loads((destination / "SEC-001" / "v001.json").read_bytes()), security)
+
+        outcome = self.ok("autonomy", str(self.decisions), "--scope", SCOPE, "--action", "Disable MFA", "--as-of", AS_OF)
+        self.assertEqual(outcome["outcome"], "NEVER")
+        self.assertEqual(self.ok(*common)["summary"], {"unchanged": 2, "skipped": 1})
+
+        self.azure.files[f"{self.security}/SEC-001.json"] = json.dumps(security, indent=4).encode()
+        changed = self.run_cli(*common)
+        self.assertEqual(changed.returncode, 1)
+        self.assertEqual(json.loads(changed.stdout)["summary"]["conflict"], 1)
+
+        security["title"] = "Silently edited upstream"
+        self.publish_remote(self.security, security)
+        tampered = json.loads(self.run_cli(*common).stdout)
+        rejected = next(item for item in tampered["results"] if item["status"] == "rejected")
+        self.assertIn("fingerprint", rejected["reason"])
+
+        rogue = self.run_cli(*common, "--source", f"{self.azure.base}/sites/marketing")
+        self.assertEqual(rogue.returncode, 2)
+        self.assertIn("not a registered source", rogue.stderr)
+
+    def test_discover_classifies_work_iq_and_m365_hits(self) -> None:
+        self.constitution()
+        hits = self.root / "hits.json"
+        hits.write_text(json.dumps({"value": [
+            {"webUrl": f"{self.security}/SEC-001.json", "name": "SEC-001.json"},
+            {"url": "https://contoso.sharepoint.com/sites/marketing/policy.docx", "title": "Marketing policy"},
+            f"{self.business}/",
+        ]}))
+        result = self.ok("discover", "--registry", str(self.decisions), "--candidates-file", str(hits), "--as-of", AS_OF)
+        statuses = [(item["status"], item.get("authority")) for item in result["candidates"]]
+        self.assertEqual(statuses, [("registered_candidate", "security"), ("unregistered", None), ("registered_candidate", "business")])
+        self.assertIn("adrp pull", result["candidates"][0]["next"])
+        lookalike = self.ok("discover", "--registry", str(self.decisions), "--candidate", f"{self.security}-evil/SEC-001.json", "--as-of", AS_OF)
+        self.assertEqual(lookalike["candidates"][0]["status"], "unregistered")
+
+    def test_pull_from_registered_local_folder_writes_sidecar_before_snapshot(self) -> None:
+        mirror = self.root / "mirror" / "security"
+        mirror.mkdir(parents=True)
+        self.security = mirror.as_uri()
+        self.constitution()
+        record = self.remote_ratified(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"])))
+        (mirror / "SEC-001.json").write_text(json.dumps(record))
+        destination = self.decisions / "imported"
+        result = self.ok("pull", "--registry", str(self.decisions), "--destination", str(destination), "--authority", "security", "--as-of", AS_OF)
+        imported = result["results"][0]
+        self.assertEqual((imported["status"], imported["standing"]["standing"]), ("imported", "granted"))
+        self.assertEqual(imported["local_disposition"], "needs_review")
+        self.assertEqual(json.loads((destination / "SEC-001" / "v001.source.json").read_text())["source_uri"], f"{self.security}/SEC-001.json")
+
+    def test_identity_signature_policy_and_publish(self) -> None:
+        jwk = self.ok("keys", "export", "--key-id", self.azure.kid)
+        policy = {"identity": "entra", "signature": "required", "signing_keys": [jwk], "record_label": "ISEE Decision Record"}
+        signed = ["--verify-identity", "entra", "--sign-key", self.azure.kid]
+        self.constitution(*signed, policy=policy)
+        with_registry = [*signed, "--registry", str(self.decisions)]
+
+        record = self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]), never=["Disable MFA"])
+        result = self.ratify(record, *with_registry, confirmed_by=USER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ratified = json.loads((self.decisions / "SEC-001.v001.json").read_text())
+        self.assertEqual(ratified["ratification"]["identity"]["group_id"], None)
+        self.assertTrue(ratified["ratification"]["signature_ref"].startswith("jws:"))
+
+        missing = self.ratify(self.draft("SEC-002", statute("security", ["secrets"], ["CONST-001"])), "--registry", str(self.decisions), confirmed_by=USER)
+        self.assertIn("requires --verify-identity entra", missing.stderr)
+        impostor = self.ratify(self.draft("SEC-003", statute("security", ["secrets"], ["CONST-001"])), *with_registry, confirmed_by="someone@else")
+        self.assertIn("signed-in Entra user", impostor.stderr)
+
+        business = self.draft("BIZ-001", statute("business", ["pricing"], ["CONST-001"]))
+        by_security = ["--verify-identity", "entra", "--sign-key", self.azure.kid, "--registry", str(self.decisions)]
+        self.azure.groups.clear()
+        outsider = self.ratify(business, *by_security, "--ratifier-domain", "security", confirmed_by=USER)
+        self.assertIn("not in the security ratifier group", outsider.stderr)
+        self.azure.groups.add("grp-security")
+        member = self.ratify(business, *by_security, "--ratifier-domain", "security", output=self.decisions / "BIZ-001.json", confirmed_by=USER)
+        self.assertEqual(member.returncode, 0, member.stderr)
+        self.assertEqual(json.loads((self.decisions / "BIZ-001.json").read_text())["ratification"]["identity"]["group_id"], "grp-security")
+
+        unsigned = self.draft("SEC-006", statute("security", ["secrets"], ["CONST-001"]))
+        self.assertEqual(self.ratify(unsigned, output=self.decisions / "SEC-006.json").returncode, 0)
+        tampered = json.loads((self.decisions / "SEC-001.v001.json").read_text())
+        tampered["ratification"]["approval_meaning"] = "Approved for everything."
+        (self.decisions / "SEC-001.v001.json").write_text(json.dumps(tampered))
+
+        resolution = self.ok("resolve", str(self.decisions), "--scope", SCOPE, "--as-of", AS_OF)
+        reasons = {item["decision_id"]: item["reasons"] for item in resolution["excluded"]}
+        self.assertIn("invalid signature: signature does not verify", reasons["SEC-001"])
+        self.assertIn("identity not verified: the ratifier has no Entra identity", reasons["SEC-006"])
+        self.assertIn("unsigned: the ratification policy requires a Key Vault signature", reasons["SEC-006"])
+        self.assertIn("BIZ-001", {item["decision_id"] for item in resolution["active"]})
+        signatures = self.run_cli("verify-signatures", str(self.decisions), "--registry", str(self.decisions), "--as-of", AS_OF)
+        self.assertEqual(signatures.returncode, 1)
+
+        published = self.ok("publish", "--target", str(self.decisions / "BIZ-001.json"), "--registry", str(self.decisions))
+        self.assertEqual(published["web_url"], f"{self.business}/BIZ-001.v001.json")
+        self.assertEqual(self.azure.labels[published["web_url"]], "ISEE Decision Record")
+        self.assertEqual(self.azure.files[published["web_url"]], (self.decisions / "BIZ-001.json").read_bytes())
+        refused = self.run_cli("publish", "--target", str(self.decisions / "SEC-006.json"), "--registry", str(self.decisions))
+        self.assertIn("ratification policy", refused.stderr)
+
+    def test_service_speaks_foundry_invocations_and_mcp(self) -> None:
+        self.constitution()
+        self.assertEqual(self.ratify(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]), never=["Disable MFA"])).returncode, 0)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "serve", "--decisions", str(self.decisions), "--port", str(port)],
+            cwd=ROOT,
+            env={**os.environ, **self.azure.env(), "ADRP_SERVE_API_KEY": "secret"},
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.kill)
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(f"{base}/readiness") as response:
+                    self.assertEqual(json.loads(response.read()), {"status": "ready"})
+                break
+            except OSError:
+                time.sleep(0.05)
+
+        def post(path: str, payload: Any, key: str | None = "secret") -> tuple[int, Any]:
+            headers = {"Content-Type": "application/json", **({"x-api-key": key} if key else {})}
+            request = urllib.request.Request(f"{base}{path}", data=json.dumps(payload).encode(), headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(request) as response:
+                    body = response.read()
+                    return response.status, json.loads(body) if body else None
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, json.loads(exc.read() or b"null")
+
+        self.assertEqual(post("/invocations", {"operation": "tools"}, key=None)[0], 401)
+        status, decision = post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA", "as_of": AS_OF})
+        self.assertEqual((status, decision["outcome"]), (200, "NEVER"))
+        self.assertEqual(post("/invocations", {"operation": "autonomy", "scope": SCOPE})[0], 400)
+        self.assertEqual(post("/invocations", {"operation": "registry"})[1]["registry"], "SPINE-001")
+
+        status, init = post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(post("/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"})[0], 202)
+        tools = post("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})[1]["result"]["tools"]
+        self.assertEqual({tool["name"] for tool in tools}, {"adrp_resolve", "adrp_autonomy", "adrp_registry", "adrp_discover"})
+        call = post("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "adrp_autonomy", "arguments": {"scope": SCOPE, "action": "Deploy", "as_of": AS_OF}}})[1]
+        self.assertEqual(call["result"]["structuredContent"]["outcome"], "UNRESOLVED")
+        process.terminate()
+        self.assertEqual(process.wait(timeout=5), 0)
+
+        stdio = self.run_cli(
+            "mcp", "--decisions", str(self.decisions),
+            stdin="\n".join(json.dumps(message) for message in [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "adrp_resolve", "arguments": {"scope": SCOPE, "as_of": AS_OF}}},
+            ]) + "\n",
+        )
+        replies = [json.loads(line) for line in stdio.stdout.splitlines()]
+        self.assertEqual([reply["id"] for reply in replies], [1, 2])
+        self.assertEqual(replies[1]["result"]["structuredContent"]["summary"]["active_records"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

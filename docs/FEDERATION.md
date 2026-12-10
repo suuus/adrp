@@ -312,6 +312,11 @@ on every ratified governed record, not only during `adrp ratify`. Editing the
 envelope cannot bypass them. These rules do not apply to records without a
 governance block.
 
+A meta-spine may go further with a `ratification_policy`: Entra-verified
+ratifier identity, membership of a per-authority `ratifier_group`, and a Key
+Vault signature over the fingerprint and envelope. Records that fail it lose
+standing. See [PLATFORMS.md](PLATFORMS.md#4-ratify-with-entra-key-vault-and-purview).
+
 ## 7. Importing from federated sources
 
 ```bash
@@ -343,8 +348,11 @@ The sidecar records `standing` as `granted` or `denied` with reasons. An import
 without standing is never `accepted`. It stays `needs_review` even when the
 acceptance flags are passed.
 
-Discovery tools such as Work IQ may find candidate records. Only the exact bytes,
-fetched and imported this way, become Intent.
+Discovery tools such as Work IQ or the Microsoft 365 SharePoint MCP server may
+find candidate records. Only the exact bytes, fetched and imported this way,
+become Intent. `adrp pull` runs this import for every registered source, and
+`adrp discover` classifies search hits against the registry. See
+[Federated Intent on Microsoft 365 and Foundry](PLATFORMS.md).
 
 ## 8. Challenges and Evidence
 

@@ -12,16 +12,23 @@ import re
 import stat
 import sys
 import tempfile
+import threading
+import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from adrp import graph, server, signing  # noqa: E402
+
 
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -307,6 +314,40 @@ def validate_execution_contract(value: Any) -> None:
         fail(contract["controls"], "mapped_controls execution_contract must declare at least one control")
 
 
+def validate_ratification_policy(value: Any) -> None:
+    label = "governance.registry.ratification_policy"
+    policy = exact_keys(value, {"identity", "signature", "signing_keys", "record_label"}, label)
+    fail(policy["identity"] in {"asserted", "entra"}, f"{label}.identity must be asserted or entra")
+    fail(policy["signature"] in {"none", "required"}, f"{label}.signature must be none or required")
+    text(policy["record_label"], f"{label}.record_label", nullable=True)
+    fail(isinstance(policy["signing_keys"], list), f"{label}.signing_keys must be an array")
+    kids: list[str] = []
+    for index, key in enumerate(policy["signing_keys"]):
+        item = exact_keys(key, {"kid", "kty", "n", "e"}, f"{label}.signing_keys[{index}]")
+        fail(item["kty"] == "RSA", f"{label}.signing_keys[{index}].kty must be RSA")
+        for member in ("kid", "n", "e"):
+            text(item[member], f"{label}.signing_keys[{index}].{member}")
+        kids.append(item["kid"])
+    fail(len(kids) == len(set(kids)), f"{label}.signing_keys kids must be unique")
+    fail(
+        policy["signature"] == "none" or bool(kids),
+        f"{label}.signing_keys must pin at least one key when signatures are required",
+    )
+
+
+def validate_identity(value: Any) -> None:
+    item = exact_keys(
+        value,
+        {"provider", "tenant_id", "object_id", "user_principal_name", "group_id", "verified_at"},
+        "ratification.identity",
+    )
+    fail(item["provider"] == "entra", "ratification.identity.provider must be entra")
+    for key in ("tenant_id", "object_id", "user_principal_name"):
+        text(item[key], f"ratification.identity.{key}")
+    text(item["group_id"], "ratification.identity.group_id", nullable=True)
+    timestamp(item["verified_at"], "ratification.identity.verified_at")
+
+
 def validate_governance(value: Any, record: dict[str, Any]) -> None:
     fail(isinstance(value, dict) and "kind" in value, "governance must be an object with a kind")
     kind = value["kind"]
@@ -324,11 +365,15 @@ def validate_governance(value: Any, record: dict[str, Any]) -> None:
         fail(value["force"] in {"de_jure", "de_facto"}, "governance.force must be de_jure or de_facto")
         fail(value["altitude"] == "external", "imported-statute records must sit at external altitude")
     elif kind == "meta-spine":
+        registry_keys = {"enumerated_topic_mode", "authorities", "court_domain"}
+        fail(isinstance(value["registry"], dict), "governance.registry must be an object")
         registry = exact_keys(
             value["registry"],
-            {"enumerated_topic_mode", "authorities", "court_domain"},
+            registry_keys | ({"ratification_policy"} & set(value["registry"])),
             "governance.registry",
         )
+        if "ratification_policy" in registry:
+            validate_ratification_policy(registry["ratification_policy"])
         fail(
             registry["enumerated_topic_mode"] in ENUMERATED_TOPIC_MODES,
             "governance.registry.enumerated_topic_mode must be exclusive or floor",
@@ -339,7 +384,12 @@ def validate_governance(value: Any, record: dict[str, Any]) -> None:
         domains: list[str] = []
         for index, item in enumerate(registry["authorities"]):
             label = f"governance.registry.authorities[{index}]"
-            entry = exact_keys(item, {"domain", "altitude", "topics", "sources"}, label)
+            fail(isinstance(item, dict), f"{label} must be an object")
+            entry = exact_keys(
+                item, {"domain", "altitude", "topics", "sources"} | ({"ratifier_group"} & set(item)), label
+            )
+            if "ratifier_group" in entry:
+                text(entry["ratifier_group"], f"{label}.ratifier_group", nullable=True)
             text(entry["domain"], f"{label}.domain")
             fail(entry["altitude"] in ALTITUDES, f"{label}.altitude is invalid")
             text_list(entry["topics"], f"{label}.topics", unique=True)
@@ -534,8 +584,14 @@ def validate_record(record: dict[str, Any], *, require_ratified: bool = False) -
     ratification = record["ratification"]
     if record["status"] in {"ratified", "effective"} or require_ratified:
         fail(isinstance(ratification, dict), "ratification must be an object")
-        envelope = RATIFICATION_KEYS | ({"ratifier_domain"} if "ratifier_domain" in ratification else set())
+        envelope = RATIFICATION_KEYS | ({"ratifier_domain", "identity"} & set(ratification))
         item = exact_keys(ratification, envelope, "ratification")
+        if "identity" in item:
+            validate_identity(item["identity"])
+            fail(
+                normalize_text(item["identity"]["user_principal_name"]) == normalize_text(item["confirmed_by"]),
+                "ratification.identity.user_principal_name must match confirmed_by",
+            )
         if "ratifier_domain" in item:
             text(item["ratifier_domain"], "ratification.ratifier_domain")
         fail(item["status"] == "ratified", "ratification.status must be ratified")
@@ -852,6 +908,12 @@ def discover_json_files(targets: list[str]) -> list[Path]:
     return sorted(files)
 
 
+def under_source(location: str, prefix: str) -> bool:
+    """True when location is the registered source or inside it, on a path boundary."""
+    root = prefix.rstrip("/")
+    return location.rstrip("/") == root or location.startswith(root + "/")
+
+
 def adjacent_source_path(record_path: Path) -> Path:
     return record_path.with_name(f"{record_path.stem}.source.json")
 
@@ -917,6 +979,7 @@ def inspect_record(
     }
     if "governance" in record:
         result["governance"] = record["governance"]
+        result["ratification"] = record["ratification"]
         result["effective_at"] = record["lifecycle"]["effective_at"] or (
             record["ratification"] or {}
         ).get("timestamp")
@@ -1026,6 +1089,41 @@ def apply_governance(
     return summary
 
 
+def policy_problems(entry: dict[str, Any], registry: dict[str, Any]) -> list[str]:
+    """Reasons a governed record fails the registry's ratification policy."""
+    policy = registry.get("ratification_policy")
+    ratification = entry.get("ratification")
+    if not policy or not ratification:
+        return []
+    problems: list[str] = []
+    if policy["identity"] == "entra":
+        identity = ratification.get("identity")
+        groups = {
+            authority["domain"]: authority.get("ratifier_group")
+            for authority in registry["authorities"]
+        }
+        required_group = groups.get(ratification.get("ratifier_domain"))
+        if not identity:
+            problems.append("identity not verified: the ratifier has no Entra identity")
+        elif required_group and identity["group_id"] != required_group:
+            problems.append(
+                f"identity not verified: the ratifier is not in the {ratification.get('ratifier_domain')} ratifier group"
+            )
+    if policy["signature"] == "required":
+        if not ratification.get("signature_ref"):
+            problems.append("unsigned: the ratification policy requires a Key Vault signature")
+        else:
+            try:
+                signing.verify(
+                    ratification["signature_ref"],
+                    signing.signing_input(entry["record_fingerprint"], ratification),
+                    policy["signing_keys"],
+                )
+            except signing.SignatureError as exc:
+                problems.append(f"invalid signature: {exc}")
+    return problems
+
+
 def governance_pass(
     selected: dict[str, dict[str, Any]],
     excluded: list[dict[str, Any]],
@@ -1062,6 +1160,15 @@ def governance_pass(
         if registry["court_domain"]:
             registered.add(registry["court_domain"])
     mode = registry["enumerated_topic_mode"] if registry else None
+    if registry and spine_id:
+        spine_problems = policy_problems(selected[spine_id], registry)
+        if spine_problems:
+            errors.append(
+                {
+                    "path": selected[spine_id]["path"],
+                    "error": f"registry {spine_id} fails its own ratification policy: " + "; ".join(spine_problems),
+                }
+            )
 
     def enforce_standing() -> None:
         # Legitimacy is reachability from a root through active, equal-or-higher ancestors.
@@ -1082,6 +1189,8 @@ def governance_pass(
                 )
             if not is_root(governance) and not governance["derives_from"]:
                 problems.append("untraceable: no derives_from chain to a higher authority")
+            if registry and key != spine_id:
+                problems.extend(policy_problems(selected[key], registry))
             for parent in governance["derives_from"]:
                 if parent not in selected:
                     problems.append(f"untraceable: ancestor {parent} is not active")
@@ -1688,16 +1797,21 @@ def assess_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def active_registry(targets: list[str], as_of: datetime) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    resolution = resolve_records(targets, as_of=as_of, scopes=[])
+    fail(not resolution["errors"], "registry resolution contains errors: " + "; ".join(e["error"] for e in resolution["errors"]))
+    spine_id = resolution["governance"]["registry"]
+    fail(spine_id is not None, "no active meta-spine registry found in --registry targets")
+    spine = next(item for item in resolution["active"] if item["decision_id"] == spine_id)
+    return spine, spine["governance"]["registry"], resolution
+
+
 def import_standing(
     record: dict[str, Any], target: Path, source_uri: str, registry_targets: list[str], as_of: datetime
 ) -> dict[str, Any]:
     """Resolve the candidate together with the registry set so import and resolution agree."""
-    registry_resolution = resolve_records(registry_targets, as_of=as_of, scopes=[])
-    fail(not registry_resolution["errors"], "registry resolution contains errors")
-    spine_id = registry_resolution["governance"]["registry"]
-    fail(spine_id is not None, "no active meta-spine registry found in --registry targets")
-    spine = next(item for item in registry_resolution["active"] if item["decision_id"] == spine_id)
-    registry = spine["governance"]["registry"]
+    spine, registry, _ = active_registry(registry_targets, as_of)
+    spine_id = spine["decision_id"]
     reasons: list[str] = []
     governance = record.get("governance")
     if not governance:
@@ -1710,7 +1824,7 @@ def import_standing(
                 f"court domain {governance['authority_domain']} has no registered sources; list it in registry.authorities"
             )
         elif authority is not None and not any(
-            source_uri.startswith(prefix) for prefix in authority["sources"]
+            under_source(source_uri, prefix) for prefix in authority["sources"]
         ):
             reasons.append(
                 f"source {source_uri} is not a registered source for {governance['authority_domain']}"
@@ -1734,31 +1848,42 @@ def import_standing(
     }
 
 
-def import_command(args: argparse.Namespace) -> int:
-    source = Path(args.target)
-    snapshot = Path(args.snapshot)
-    metadata_path = Path(args.metadata_output)
-    record, raw = read_record_bytes(source)
-    assessment = assess_record(record, assessment_time(args.as_of))
-    retrieved_at = args.retrieved_at or datetime.now(timezone.utc).isoformat().replace(
-        "+00:00", "Z"
-    )
-    timestamp(retrieved_at, "retrieved_at")
-    standing = (
-        import_standing(record, source, args.source_uri, args.registry, assessment_time(args.as_of))
-        if args.registry
-        else None
-    )
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
+
+def perform_import(
+    *,
+    raw: bytes,
+    candidate: Path,
+    snapshot: Path,
+    metadata_path: Path,
+    source_uri: str,
+    source_etag: str | None,
+    retrieved_at: str,
+    as_of: datetime,
+    registry: list[str],
+    confirm_scope: bool,
+    accept_authority: bool,
+    acceptance_basis: str | None,
+    accepted_by: str | None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Validate, check standing, and write a verbatim snapshot plus its sidecar."""
+    record = json.loads(raw.decode("utf-8"))
+    fail(isinstance(record, dict), "record must be a JSON object")
+    assessment = assess_record(record, as_of)
+    timestamp(retrieved_at, "retrieved_at")
+    standing = import_standing(record, candidate, source_uri, registry, as_of) if registry else None
     accepted = (
         assessment["eligibility"] == "eligible"
-        and args.confirm_scope
-        and args.accept_authority
+        and confirm_scope
+        and accept_authority
         and (standing is None or standing["standing"] == "granted")
     )
     if accepted:
-        fail(bool(args.acceptance_basis), "accepted imports require --acceptance-basis")
-        fail(bool(args.accepted_by), "accepted imports require --accepted-by")
+        fail(bool(acceptance_basis), "accepted imports require --acceptance-basis")
+        fail(bool(accepted_by), "accepted imports require --accepted-by")
         disposition = "accepted"
     elif assessment["eligibility"] == "eligible":
         disposition = "needs_review"
@@ -1770,45 +1895,63 @@ def import_command(args: argparse.Namespace) -> int:
         "decision_id": record["decision_id"],
         "record_id": record["record_id"],
         "record_version": record["record_version"],
-        "source_uri": args.source_uri,
+        "source_uri": source_uri,
         "snapshot_path": str(snapshot),
         "retrieved_at": retrieved_at,
         "last_checked_at": retrieved_at,
         "record_fingerprint": fingerprint(record),
         "source_digest": f"sha256:{hashlib.sha256(raw).hexdigest()}",
-        "source_etag": args.source_etag,
+        "source_etag": source_etag,
         "assessment": assessment,
         "local_disposition": disposition,
-        "acceptance_basis": args.acceptance_basis if accepted else None,
-        "accepted_by": args.accepted_by if accepted else None,
-        "scope_confirmed": bool(args.confirm_scope),
-        "authority_accepted": bool(args.accept_authority),
+        "acceptance_basis": acceptance_basis if accepted else None,
+        "accepted_by": accepted_by if accepted else None,
+        "scope_confirmed": bool(confirm_scope),
+        "authority_accepted": bool(accept_authority),
     }
     if standing is not None:
         metadata["standing"] = standing
     validate_source_metadata(metadata)
 
-    atomic_create_bytes(snapshot, raw)
-    try:
-        atomic_create(
-            metadata_path, json.dumps(metadata, ensure_ascii=False, indent=2) + "\n"
-        )
-    except Exception:
-        snapshot.unlink(missing_ok=True)
-        raise
-    print(
-        json.dumps(
-            {
-                "snapshot": str(snapshot),
-                "metadata": str(metadata_path),
-                "record_fingerprint": metadata["record_fingerprint"],
-                "source_digest": metadata["source_digest"],
-                "local_disposition": disposition,
-                "assessment": assessment,
-                "standing": standing,
-            }
-        )
+    if not dry_run:
+        # Sidecar first: a snapshot without its sidecar would resolve as local Intent,
+        # which a concurrent reader (adrp serve --pull-every) must never observe.
+        atomic_create(metadata_path, json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+        try:
+            atomic_create_bytes(snapshot, raw)
+        except Exception:
+            metadata_path.unlink(missing_ok=True)
+            raise
+    return {
+        "snapshot": str(snapshot),
+        "metadata": str(metadata_path),
+        "record_fingerprint": metadata["record_fingerprint"],
+        "source_digest": metadata["source_digest"],
+        "local_disposition": disposition,
+        "assessment": assessment,
+        "standing": standing,
+    }
+
+
+def import_command(args: argparse.Namespace) -> int:
+    source = Path(args.target)
+    _, raw = read_record_bytes(source)
+    result = perform_import(
+        raw=raw,
+        candidate=source,
+        snapshot=Path(args.snapshot),
+        metadata_path=Path(args.metadata_output),
+        source_uri=args.source_uri,
+        source_etag=args.source_etag,
+        retrieved_at=args.retrieved_at or utc_now(),
+        as_of=assessment_time(args.as_of),
+        registry=args.registry,
+        confirm_scope=args.confirm_scope,
+        accept_authority=args.accept_authority,
+        acceptance_basis=args.acceptance_basis,
+        accepted_by=args.accepted_by,
     )
+    print(json.dumps(result))
     return 0
 
 
@@ -1909,6 +2052,22 @@ def ratify_command(args: argparse.Namespace) -> int:
     )
     if "governance" in record:
         fail(bool(args.ratifier_domain), "governed records require --ratifier-domain")
+    fail(not (args.sign_key and args.signature_ref), "use either --sign-key or --signature-ref, not both")
+    registry = active_registry(args.registry, assessment_time(None))[1] if args.registry else None
+    policy = (registry or {}).get("ratification_policy")
+    if policy:
+        fail(
+            policy["identity"] != "entra" or args.verify_identity == "entra",
+            "the registry's ratification policy requires --verify-identity entra",
+        )
+        fail(
+            policy["signature"] != "required" or bool(args.sign_key),
+            "the registry's ratification policy requires --sign-key <Key Vault key id>",
+        )
+        fail(
+            not args.sign_key or args.sign_key in {key["kid"] for key in policy["signing_keys"]},
+            "--sign-key is not pinned in the registry's signing_keys",
+        )
     record["status"] = "ratified"
     record["ratification"] = None
     digest = fingerprint(record)
@@ -1925,13 +2084,490 @@ def ratify_command(args: argparse.Namespace) -> int:
     }
     if args.ratifier_domain:
         record["ratification"]["ratifier_domain"] = args.ratifier_domain
+    if args.verify_identity == "entra":
+        record["ratification"]["identity"] = entra_identity(
+            args.confirmed_by, args.ratifier_domain, registry
+        )
     validate_record(record, require_ratified=True)
+    if args.sign_key:
+        record["ratification"]["signature_ref"] = signing.sign(
+            signing.signing_input(digest, record["ratification"]),
+            args.sign_key,
+            lambda kid, value: graph.keyvault_sign(kid, value),
+        )
+        validate_record(record, require_ratified=True)
+    if registry:
+        entry = {"record_fingerprint": digest, "ratification": record["ratification"]}
+        problems = policy_problems(entry, registry)
+        fail(not problems, "ratification would not satisfy the registry policy: " + "; ".join(problems))
     atomic_create(output, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({
         "output": str(output),
         "fingerprint": digest,
         "execution_contract": record["execution_contract"],
+        "identity": record["ratification"].get("identity"),
+        "signed": bool(args.sign_key),
     }))
+    return 0
+
+
+def entra_identity(confirmed_by: str, ratifier_domain: str | None, registry: dict[str, Any] | None) -> dict[str, Any]:
+    """Prove the ratifier is the signed-in Entra user and, if required, in the domain's ratifier group."""
+    client = graph.SharePointClient()
+    me = client.me()
+    fail(
+        normalize_text(me.get("userPrincipalName", "")) == normalize_text(confirmed_by),
+        f"--confirmed-by must be the signed-in Entra user ({me.get('userPrincipalName')})",
+    )
+    group = None
+    if registry:
+        groups = {item["domain"]: item.get("ratifier_group") for item in registry["authorities"]}
+        group = groups.get(ratifier_domain)
+        if group:
+            fail(group in client.member_of([group]), f"the ratifier is not in the {ratifier_domain} ratifier group")
+    return {
+        "provider": "entra",
+        "tenant_id": client.organization_id() or "unknown",
+        "object_id": me["id"],
+        "user_principal_name": me["userPrincipalName"],
+        "group_id": group,
+        "verified_at": utc_now(),
+    }
+
+
+# --- Federated sources: pull, discover, publish -------------------------------------------
+
+
+def is_local_source(source: str) -> bool:
+    return source.startswith("file://") or not re.match(r"^[a-z][a-z0-9+.-]*://", source)
+
+
+def local_path(source: str) -> Path:
+    if source.startswith("file://"):
+        return Path(urllib.parse.unquote(urllib.parse.urlparse(source).path))
+    return Path(source)
+
+
+def list_source(source: str, client_factory) -> list[dict[str, Any]]:
+    """Return {name, uri, etag, fetch} for each JSON file in a registered source folder."""
+    if is_local_source(source):
+        folder = local_path(source)
+        fail(folder.is_dir(), f"source folder not found: {source}")
+        return [
+            {"name": path.name, "uri": f"{source.rstrip('/')}/{path.name}", "etag": None, "fetch": path.read_bytes}
+            for path in sorted(folder.glob("*.json"))
+            if not path.name.endswith(".source.json")
+        ]
+    client = client_factory()
+    return [
+        {"name": item.name, "uri": item.web_url, "etag": item.etag, "fetch": (lambda item=item: client.download(item))}
+        for item in client.list_json(source)
+    ]
+
+
+def imported_sidecars(root: Path) -> dict[tuple[str, str], tuple[Path, dict[str, Any]]]:
+    found: dict[tuple[str, str], tuple[Path, dict[str, Any]]] = {}
+    if root.is_dir():
+        for path in root.rglob("*.source.json"):
+            try:
+                metadata = read_record(path)
+            except DecisionRecordError:
+                continue
+            if metadata.get("schema_version") == SOURCE_SCHEMA_VERSION:
+                found[(metadata["record_id"], str(metadata["record_version"]))] = (path, metadata)
+    return found
+
+
+def pull_sources(
+    *,
+    registry_targets: list[str],
+    destination: Path,
+    sources: list[str],
+    authorities: list[str],
+    as_of: datetime,
+    confirm_scope: bool,
+    accept_authority: bool,
+    acceptance_basis: str | None,
+    accepted_by: str | None,
+    dry_run: bool,
+) -> dict[str, Any]:
+    _, registry, _ = active_registry(registry_targets, as_of)
+    registered = [
+        (authority["domain"], prefix)
+        for authority in registry["authorities"]
+        if not authorities or authority["domain"] in authorities
+        for prefix in authority["sources"]
+    ]
+    selected = sources or [prefix for _, prefix in registered]
+    for source in selected:
+        fail(
+            any(under_source(source, prefix) for _, prefix in registered),
+            f"{source} is not a registered source in the meta-spine",
+        )
+    clients: dict[str, graph.SharePointClient] = {}
+
+    def client() -> graph.SharePointClient:
+        clients.setdefault("graph", graph.SharePointClient())
+        return clients["graph"]
+
+    existing = imported_sidecars(destination)
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    retrieved_at = utc_now()
+    for source in selected:
+        try:
+            files = list_source(source, client)
+        except (graph.RemoteError, DecisionRecordError) as exc:
+            errors.append({"source": source, "error": str(exc)})
+            continue
+        for item in files:
+            outcome: dict[str, Any] = {"source_uri": item["uri"]}
+            try:
+                raw = item["fetch"]()
+                record = json.loads(raw.decode("utf-8"))
+                if not isinstance(record, dict) or record.get("schema_version") != SCHEMA_VERSION:
+                    results.append({**outcome, "status": "skipped", "reason": "not an ADRP decision record"})
+                    continue
+                validate_record(record)
+                outcome.update(decision_id=record["decision_id"], record_version=record["record_version"])
+                digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+                known = existing.get((record["record_id"], str(record["record_version"])))
+                if known:
+                    sidecar_path, metadata = known
+                    if metadata["source_digest"] != digest:
+                        results.append({**outcome, "status": "conflict", "reason": "source bytes changed for an immutable version; publish a new record_version"})
+                        continue
+                    if not dry_run:
+                        metadata["last_checked_at"] = retrieved_at
+                        metadata["source_etag"] = item["etag"] or metadata["source_etag"]
+                        validate_source_metadata(metadata)
+                        atomic_write(sidecar_path, json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+                    results.append({**outcome, "status": "unchanged", "local_disposition": metadata["local_disposition"]})
+                    continue
+                version = f"v{record['record_version']:03d}"
+                snapshot = destination / record["decision_id"] / f"{version}.json"
+                if snapshot.exists():
+                    results.append({**outcome, "status": "conflict", "reason": f"{snapshot} already holds another record"})
+                    continue
+                with tempfile.TemporaryDirectory(prefix=".adrp-pull-") as temporary:
+                    candidate = Path(temporary) / (Path(item["name"]).name or "record.json")
+                    candidate.write_bytes(raw)
+                    imported = perform_import(
+                        raw=raw,
+                        candidate=candidate,
+                        snapshot=snapshot,
+                        metadata_path=snapshot.with_name(f"{version}.source.json"),
+                        source_uri=item["uri"],
+                        source_etag=item["etag"],
+                        retrieved_at=retrieved_at,
+                        as_of=as_of,
+                        registry=registry_targets,
+                        confirm_scope=confirm_scope,
+                        accept_authority=accept_authority,
+                        acceptance_basis=acceptance_basis,
+                        accepted_by=accepted_by,
+                        dry_run=dry_run,
+                    )
+                results.append({**outcome, "status": "would_import" if dry_run else "imported", **imported})
+            except (graph.RemoteError, DecisionRecordError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                results.append({**outcome, "status": "rejected", "reason": str(exc)})
+    summary: dict[str, int] = {}
+    for item in results:
+        summary[item["status"]] = summary.get(item["status"], 0) + 1
+    return {
+        "schema_version": "adrp-pull/v1",
+        "retrieved_at": retrieved_at,
+        "dry_run": dry_run,
+        "sources": selected,
+        "results": results,
+        "errors": errors,
+        "summary": summary,
+    }
+
+
+def pull_command(args: argparse.Namespace) -> int:
+    result = pull_sources(
+        registry_targets=args.registry,
+        destination=Path(args.destination),
+        sources=args.source,
+        authorities=args.authority,
+        as_of=assessment_time(args.as_of),
+        confirm_scope=args.confirm_scope,
+        accept_authority=args.accept_authority,
+        acceptance_basis=args.acceptance_basis,
+        accepted_by=args.accepted_by,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    failed = result["errors"] or any(item["status"] in {"conflict", "rejected"} for item in result["results"])
+    return 1 if failed else 0
+
+
+def candidate_urls(values: list[Any]) -> list[dict[str, Any]]:
+    """Accept plain URLs or search hits from Work IQ / M365 MCP ({url|webUrl, title|name})."""
+    candidates: list[dict[str, Any]] = []
+    for value in values:
+        if isinstance(value, str):
+            candidates.append({"url": value, "title": None})
+        elif isinstance(value, dict):
+            url = value.get("url") or value.get("webUrl") or value.get("web_url") or value.get("link")
+            if isinstance(url, str):
+                candidates.append({"url": url, "title": value.get("title") or value.get("name")})
+    return candidates
+
+
+def discover(registry_targets: list[str], values: list[Any], as_of: datetime) -> dict[str, Any]:
+    """Classify discovery hits against the registry. Discovery never creates Intent."""
+    _, registry, resolution = active_registry(registry_targets, as_of)
+    imported = {
+        metadata["source_uri"]: metadata["local_disposition"]
+        for target in registry_targets
+        for _, metadata in imported_sidecars(Path(target)).values()
+    }
+    results = []
+    for candidate in candidate_urls(values):
+        url = candidate["url"]
+        matches = [
+            (len(prefix), authority["domain"], prefix)
+            for authority in registry["authorities"]
+            for prefix in authority["sources"]
+            if under_source(url, prefix)
+        ]
+        if not matches:
+            results.append({**candidate, "status": "unregistered", "reason": "not under a registered source; it cannot become Intent"})
+            continue
+        _, domain, prefix = max(matches)
+        if url in imported:
+            results.append({**candidate, "status": "already_imported", "authority": domain, "local_disposition": imported[url]})
+            continue
+        folder = url.rsplit("/", 1)[0] if url.lower().endswith(".json") else url
+        results.append(
+            {
+                **candidate,
+                "status": "registered_candidate",
+                "authority": domain,
+                "registered_source": prefix,
+                "next": f'adrp pull --registry {" --registry ".join(registry_targets)} --source "{folder}" --dry-run',
+            }
+        )
+    return {
+        "schema_version": "adrp-discovery/v1",
+        "registry": resolution["governance"]["registry"],
+        "candidates": results,
+        "note": "Discovery results are leads, not Intent. Only pulled, standing-checked, accepted snapshots resolve.",
+    }
+
+
+def discover_command(args: argparse.Namespace) -> int:
+    values: list[Any] = list(args.candidate)
+    if args.candidates_file:
+        loaded = read_json_value(Path(args.candidates_file))
+        values.extend(loaded if isinstance(loaded, list) else loaded.get("results") or loaded.get("value") or [])
+    fail(values, "pass --candidate URLs or --candidates-file")
+    print(json.dumps(discover(args.registry, values, assessment_time(args.as_of)), ensure_ascii=False, indent=2))
+    return 0
+
+
+def read_json_value(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DecisionRecordError(f"cannot read JSON from {path}: {exc}") from exc
+
+
+def publish_command(args: argparse.Namespace) -> int:
+    target = Path(args.target)
+    record, raw = read_record_bytes(target)
+    validate_record(record, require_ratified=True)
+    spine, registry, _ = active_registry(args.registry, assessment_time(None))
+    governance = record.get("governance")
+    fail(governance is not None, "only governed records can be published to a registered source")
+    authority = next((item for item in registry["authorities"] if item["domain"] == governance["authority_domain"]), None)
+    fail(authority is not None, f"{governance['authority_domain']} is not registered in {spine['decision_id']}")
+    folder = args.to or next((prefix for prefix in authority["sources"] if not is_local_source(prefix)), None)
+    fail(bool(folder), "no SharePoint source registered for this authority; pass --to")
+    fail(any(under_source(folder, prefix) for prefix in authority["sources"]), f"{folder} is not a registered source for {authority['domain']}")
+    problems = policy_problems({"record_fingerprint": fingerprint(record), "ratification": record["ratification"]}, registry)
+    fail(not problems, "record does not satisfy the registry ratification policy: " + "; ".join(problems))
+    label = args.label or (registry.get("ratification_policy") or {}).get("record_label")
+    name = f"{record['decision_id']}.v{record['record_version']:03d}.json"
+    result: dict[str, Any] = {"folder": folder, "name": name, "record_label": label, "dry_run": args.dry_run}
+    if not args.dry_run:
+        client = graph.SharePointClient()
+        item = client.upload(folder, name, raw)
+        result.update(web_url=item.get("webUrl"), etag=item.get("eTag"))
+        if label:
+            client.apply_retention_label(item["parentReference"]["driveId"], item["id"], label)
+            result["label_applied"] = True
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+# --- Signatures ---------------------------------------------------------------------------
+
+
+def keys_export_command(args: argparse.Namespace) -> int:
+    print(json.dumps(signing.public_jwk(graph.keyvault_key(args.key_id)), indent=2))
+    return 0
+
+
+def verify_signatures_command(args: argparse.Namespace) -> int:
+    _, registry, _ = active_registry(args.registry, assessment_time(args.as_of))
+    keys = (registry.get("ratification_policy") or {}).get("signing_keys", [])
+    results = []
+    for path in discover_json_files(args.target):
+        try:
+            record = read_record(path)
+        except DecisionRecordError:
+            continue
+        if record.get("schema_version") != SCHEMA_VERSION or not record.get("ratification"):
+            continue
+        reference = record["ratification"].get("signature_ref")
+        if not reference:
+            results.append({"path": str(path), "decision_id": record["decision_id"], "status": "unsigned"})
+            continue
+        try:
+            kid = signing.verify(reference, signing.signing_input(fingerprint(record), record["ratification"]), keys)
+            results.append({"path": str(path), "decision_id": record["decision_id"], "status": "valid", "kid": kid})
+        except signing.SignatureError as exc:
+            results.append({"path": str(path), "decision_id": record["decision_id"], "status": "invalid", "reason": str(exc)})
+    print(json.dumps({"schema_version": "adrp-signatures/v1", "results": results}, ensure_ascii=False, indent=2))
+    return 1 if any(item["status"] == "invalid" for item in results) else 0
+
+
+# --- Resolution service -------------------------------------------------------------------
+
+
+def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
+    def moment(arguments: dict[str, Any]) -> datetime:
+        try:
+            return assessment_time(arguments.get("as_of"))
+        except DecisionRecordError as exc:
+            raise server.ToolError(str(exc)) from exc
+
+    def scope_of(arguments: dict[str, Any]) -> str:
+        scope = arguments.get("scope")
+        if not isinstance(scope, str) or not scope.strip():
+            raise server.ToolError("scope must be non-empty text")
+        return scope
+
+    def resolve_tool(arguments: dict[str, Any]) -> Any:
+        return resolve_records(decisions, as_of=moment(arguments), scopes=[scope_of(arguments)])
+
+    def autonomy_tool(arguments: dict[str, Any]) -> Any:
+        action = arguments.get("action")
+        if not isinstance(action, str) or not action.strip():
+            raise server.ToolError("action must be non-empty text")
+        return evaluate_autonomy(decisions, scope_of(arguments), action, moment(arguments))
+
+    def registry_tool(arguments: dict[str, Any]) -> Any:
+        spine, registry, _ = active_registry(decisions, moment(arguments))
+        policy = registry.get("ratification_policy")
+        return {
+            "registry": spine["decision_id"],
+            "record_fingerprint": spine["record_fingerprint"],
+            "enumerated_topic_mode": registry["enumerated_topic_mode"],
+            "court_domain": registry["court_domain"],
+            "authorities": [
+                {key: item[key] for key in ("domain", "altitude", "topics", "sources")}
+                for item in registry["authorities"]
+            ],
+            "ratification_policy": (
+                {"identity": policy["identity"], "signature": policy["signature"], "record_label": policy["record_label"],
+                 "signing_kids": [key["kid"] for key in policy["signing_keys"]]}
+                if policy else None
+            ),
+        }
+
+    def discover_tool(arguments: dict[str, Any]) -> Any:
+        candidates = arguments.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise server.ToolError("candidates must be a non-empty array of URLs or search hits")
+        return discover(decisions, candidates, moment(arguments))
+
+    as_of = {"type": "string", "description": "Optional ISO 8601 moment; defaults to now."}
+    scope = {"type": "string", "description": "Exact scope, for example 'production deployments'."}
+    return {
+        tool.name: tool
+        for tool in [
+            server.Tool(
+                "adrp_resolve",
+                "Resolve the ratified ADRP Intent that applies to a scope, with exclusions, warnings and per-topic control.",
+                {"type": "object", "properties": {"scope": scope, "as_of": as_of}, "required": ["scope"], "additionalProperties": False},
+                resolve_tool,
+            ),
+            server.Tool(
+                "adrp_autonomy",
+                "Decide whether an agent may take an action: NEVER, ALWAYS_ASK, PROCEED or UNRESOLVED.",
+                {
+                    "type": "object",
+                    "properties": {"scope": scope, "action": {"type": "string", "description": "The proposed action, in plain words."}, "as_of": as_of},
+                    "required": ["scope", "action"],
+                    "additionalProperties": False,
+                },
+                autonomy_tool,
+            ),
+            server.Tool(
+                "adrp_registry",
+                "Describe the active meta-spine: authorities, enumerated topics, registered sources and ratification policy.",
+                {"type": "object", "properties": {"as_of": as_of}, "additionalProperties": False},
+                registry_tool,
+            ),
+            server.Tool(
+                "adrp_discover",
+                "Classify candidate document URLs (for example Work IQ or M365 MCP search hits) against the registry. Never creates Intent.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "candidates": {"type": "array", "items": {"type": ["string", "object"]}, "minItems": 1},
+                        "as_of": as_of,
+                    },
+                    "required": ["candidates"],
+                    "additionalProperties": False,
+                },
+                discover_tool,
+            ),
+        ]
+    }
+
+
+def decision_targets(args: argparse.Namespace) -> list[str]:
+    targets = args.decisions or [value for value in os.environ.get("ADRP_DECISIONS", "").split(os.pathsep) if value]
+    return targets or [".github/decisions"]
+
+
+def serve_command(args: argparse.Namespace) -> int:
+    decisions = decision_targets(args)
+    if args.pull_every:
+        fail(bool(args.registry_destination), "--pull-every requires --pull-destination")
+
+        def refresh() -> None:
+            while True:
+                try:
+                    result = pull_sources(
+                        registry_targets=decisions,
+                        destination=Path(args.registry_destination),
+                        sources=[],
+                        authorities=[],
+                        as_of=assessment_time(None),
+                        confirm_scope=args.confirm_scope,
+                        accept_authority=args.accept_authority,
+                        acceptance_basis=args.acceptance_basis,
+                        accepted_by=args.accepted_by,
+                        dry_run=False,
+                    )
+                    sys.stderr.write(f"adrp pull: {json.dumps(result['summary'])}\n")
+                except Exception as exc:  # keep serving the last good snapshot set
+                    sys.stderr.write(f"adrp pull failed: {exc}\n")
+                threading.Event().wait(args.pull_every)
+
+        threading.Thread(target=refresh, daemon=True).start()
+    server.serve_http(service_tools(decisions), host=args.host, port=args.port, server_name="adrp", version=VERSION)
+    return 0
+
+
+def mcp_command(args: argparse.Namespace) -> int:
+    server.serve_stdio(service_tools(decision_targets(args)), server_name="adrp", version=VERSION)
     return 0
 
 
@@ -1955,11 +2591,11 @@ def resolve_command(args: argparse.Namespace) -> int:
     return 1 if result["errors"] else 0
 
 
-def autonomy_command(args: argparse.Namespace) -> int:
+def evaluate_autonomy(targets: list[str], scope: str | list[str], action: str, as_of: datetime) -> dict[str, Any]:
     resolution = resolve_records(
-        args.target,
-        as_of=assessment_time(args.as_of),
-        scopes=args.scope,
+        targets,
+        as_of=as_of,
+        scopes=[scope] if isinstance(scope, str) else scope,
     )
     matches: dict[str, list[dict[str, str]]] = {
         "never": [],
@@ -1969,7 +2605,7 @@ def autonomy_command(args: argparse.Namespace) -> int:
     for entry in resolution["active"]:
         for boundary in matches:
             for statement in entry["autonomy"][boundary]:
-                if action_matches(args.action, statement):
+                if action_matches(action, statement):
                     matches[boundary].append(
                         {
                             "decision_id": entry["decision_id"],
@@ -2007,7 +2643,7 @@ def autonomy_command(args: argparse.Namespace) -> int:
 
     result = {
         "schema_version": "adrp-autonomy/v1",
-        "action": args.action,
+        "action": action,
         "outcome": outcome,
         "matches": matches,
         "escalated_topics": escalations,
@@ -2015,8 +2651,13 @@ def autonomy_command(args: argparse.Namespace) -> int:
         "resolution_warnings": resolution["warnings"],
         "resolution_errors": resolution["errors"],
     }
+    return result
+
+
+def autonomy_command(args: argparse.Namespace) -> int:
+    result = evaluate_autonomy(args.target, args.scope, args.action, assessment_time(args.as_of))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 1 if resolution["errors"] else 0
+    return 1 if result["resolution_errors"] else 0
 
 
 def graph_command(args: argparse.Namespace) -> int:
@@ -2286,6 +2927,18 @@ def parser() -> argparse.ArgumentParser:
     ratify.add_argument("--accepted-warning", action="append", default=[])
     ratify.add_argument("--signature-ref")
     ratify.add_argument(
+        "--registry",
+        action="append",
+        default=[],
+        help="decision paths holding the meta-spine; enforces its ratification policy and ratifier groups",
+    )
+    ratify.add_argument(
+        "--verify-identity",
+        choices=["entra"],
+        help="prove --confirmed-by is the signed-in Entra user (Microsoft Graph) and in the domain's ratifier group",
+    )
+    ratify.add_argument("--sign-key", help="Azure Key Vault key id (kid) that signs the ratification")
+    ratify.add_argument(
         "--ratifier-domain",
         help="authority domain of the ratifier; required for governance records and must differ from the proposing domain",
     )
@@ -2336,6 +2989,72 @@ def parser() -> argparse.ArgumentParser:
     verify_set.add_argument("--require-ratified", action="store_true")
     verify_set.set_defaults(handler=verify_set_command)
 
+    pull = commands.add_parser(
+        "pull", help="fetch exact records from registered sources (SharePoint via Microsoft Graph, or file://) and import them"
+    )
+    pull.add_argument("--registry", action="append", required=True, help="decision paths holding the active meta-spine")
+    pull.add_argument("--destination", default=".github/decisions/imported", help="folder for verbatim snapshots and sidecars")
+    pull.add_argument("--source", action="append", default=[], help="a registered source folder; defaults to all")
+    pull.add_argument("--authority", action="append", default=[], help="limit to registered authority domains")
+    pull.add_argument("--as-of")
+    pull.add_argument("--dry-run", action="store_true")
+    pull.add_argument("--confirm-scope", action="store_true")
+    pull.add_argument("--accept-authority", action="store_true")
+    pull.add_argument("--acceptance-basis")
+    pull.add_argument("--accepted-by")
+    pull.set_defaults(handler=pull_command)
+
+    discover_parser = commands.add_parser(
+        "discover", help="classify Work IQ or M365 MCP search hits against the registry; never creates Intent"
+    )
+    discover_parser.add_argument("--registry", action="append", required=True)
+    discover_parser.add_argument("--candidate", action="append", default=[])
+    discover_parser.add_argument("--candidates-file", help="JSON list of URLs or search hits")
+    discover_parser.add_argument("--as-of")
+    discover_parser.set_defaults(handler=discover_command)
+
+    publish = commands.add_parser(
+        "publish", help="upload a ratified governed record to its authority's SharePoint source and apply the record label"
+    )
+    publish.add_argument("--target", required=True)
+    publish.add_argument("--registry", action="append", required=True)
+    publish.add_argument("--to", help="registered SharePoint folder URL; defaults to the authority's first")
+    publish.add_argument("--label", help="Purview retention label; defaults to the registry's record_label")
+    publish.add_argument("--dry-run", action="store_true")
+    publish.set_defaults(handler=publish_command)
+
+    keys = commands.add_parser("keys", help="manage signing keys")
+    key_commands = keys.add_subparsers(dest="keys_command", required=True)
+    export = key_commands.add_parser("export", help="print the public JWK of an Azure Key Vault key for the registry")
+    export.add_argument("--key-id", required=True)
+    export.set_defaults(handler=keys_export_command)
+
+    verify_signatures = commands.add_parser(
+        "verify-signatures", help="verify ratification signatures offline against the registry's pinned keys"
+    )
+    verify_signatures.add_argument("target", nargs="+")
+    verify_signatures.add_argument("--registry", action="append", required=True)
+    verify_signatures.add_argument("--as-of")
+    verify_signatures.set_defaults(handler=verify_signatures_command)
+
+    serve = commands.add_parser(
+        "serve", help="serve resolution over HTTP: Foundry hosted-agent contract (/invocations) and MCP (/mcp)"
+    )
+    serve.add_argument("--decisions", action="append", default=[], help="decision paths; default $ADRP_DECISIONS or .github/decisions")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8088)
+    serve.add_argument("--pull-every", type=int, default=0, help="seconds between pulls from registered sources")
+    serve.add_argument("--pull-destination", dest="registry_destination")
+    serve.add_argument("--confirm-scope", action="store_true")
+    serve.add_argument("--accept-authority", action="store_true")
+    serve.add_argument("--acceptance-basis")
+    serve.add_argument("--accepted-by")
+    serve.set_defaults(handler=serve_command)
+
+    mcp = commands.add_parser("mcp", help="serve the read-only resolution tools as a stdio MCP server")
+    mcp.add_argument("--decisions", action="append", default=[])
+    mcp.set_defaults(handler=mcp_command)
+
     return root
 
 
@@ -2343,7 +3062,7 @@ def main() -> int:
     args = parser().parse_args()
     try:
         return args.handler(args)
-    except DecisionRecordError as exc:
+    except (DecisionRecordError, graph.RemoteError, signing.SignatureError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

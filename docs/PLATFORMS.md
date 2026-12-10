@@ -1,0 +1,301 @@
+# Federated Intent on Microsoft 365 and Foundry
+
+[Federated Intent](FEDERATION.md) defines the rules: one meta-spine registry,
+many authorities, standing, enumerated supremacy, and separation of powers.
+This guide connects those rules to the platforms where organisational Intent
+actually lives.
+
+| Need | ADRP capability | Platform |
+| --- | --- | --- |
+| Bring a domain's decisions into a repository | `adrp pull` | SharePoint / OneDrive via Microsoft Graph |
+| Find decision documents nobody registered yet | `adrp discover` | Work IQ MCP **or** Microsoft 365 SharePoint MCP |
+| Let any agent ask "may I?" | `adrp serve` / `adrp mcp` | Microsoft Foundry hosted agent, Azure Container Apps, Copilot Studio, M365 Copilot, GitHub Copilot |
+| Prove who ratified and that nothing changed since | `adrp ratify --verify-identity entra --sign-key …`, `adrp publish` | Entra ID, Azure Key Vault, Microsoft Purview |
+
+ADRP stays a standard-library CLI. Every remote call uses a bearer token from
+an environment variable or the signed-in Azure CLI (`az login`); ADRP never
+stores credentials.
+
+## The shape of it
+
+```mermaid
+flowchart LR
+    subgraph M365["Microsoft 365"]
+        SEC["Security site<br/>Decisions library"]
+        BIZ["Business site<br/>Decisions library"]
+        BOARD["Board site<br/>meta-spine"]
+    end
+    subgraph Discovery["Discovery (leads only)"]
+        WIQ["Work IQ MCP"]
+        SPMCP["M365 SharePoint MCP"]
+    end
+    subgraph Trust["Trust"]
+        ENTRA["Entra ID<br/>identity + groups"]
+        KV["Key Vault<br/>signing key"]
+        PV["Purview<br/>retention label"]
+    end
+    REPO[".github/decisions<br/>verbatim snapshots + sidecars"]
+    SVC["adrp serve<br/>Foundry / Container Apps"]
+    AGENTS["Agents<br/>GitHub Copilot, Copilot Studio,<br/>M365 Copilot, Foundry"]
+
+    WIQ -- "adrp discover" --> REPO
+    SPMCP -- "adrp discover" --> REPO
+    SEC -- "adrp pull" --> REPO
+    BIZ -- "adrp pull" --> REPO
+    BOARD -- "adrp pull" --> REPO
+    REPO --> SVC
+    SVC -- "MCP / invocations" --> AGENTS
+    ENTRA -. "ratify --verify-identity" .-> REPO
+    KV -. "ratify --sign-key" .-> REPO
+    REPO -- "adrp publish" --> SEC
+    PV -. "label on publish" .-> SEC
+```
+
+Discovery can only point at documents. Only a pull from a source registered
+in the meta-spine, followed by standing checks and explicit acceptance, can
+make a record resolve.
+
+## 1. Pull from SharePoint
+
+Register each authority's document library in the meta-spine:
+
+```json
+{
+  "domain": "security",
+  "altitude": "domain",
+  "topics": ["identity", "secrets"],
+  "sources": ["https://contoso.sharepoint.com/sites/security/Decisions"],
+  "ratifier_group": "6f1c…-entra-group-object-id"
+}
+```
+
+Then pull:
+
+```bash
+az login   # or export ADRP_GRAPH_TOKEN
+adrp pull --registry .github/decisions --destination .github/decisions/imported --dry-run
+
+adrp pull --registry .github/decisions --destination .github/decisions/imported \
+  --confirm-scope --accept-authority \
+  --acceptance-basis "Registered security source" --accepted-by "platform owner"
+```
+
+`pull`:
+
+- lists only sources registered in the active meta-spine (`--source` and
+  `--authority` narrow the set; an unregistered source is refused);
+- downloads each `*.json` file through Microsoft Graph
+  (`/shares/{id}/driveItem`, then the folder's children); `file://` and local
+  folders work the same way for testing and mirrors;
+- skips files that are not ADRP records and rejects records that fail
+  validation or their fingerprint;
+- writes `destination/<ID>/vNNN.json` verbatim, plus a `vNNN.source.json`
+  sidecar with the source URL, ETag, digest and standing;
+- marks a version it has seen before `unchanged`, and reports a `conflict` if
+  the bytes of an already imported immutable version change upstream;
+- accepts a record only when its standing is granted and the acceptance flags
+  are given; otherwise the snapshot is kept as `needs_review`.
+
+The output is a stable `adrp-pull/v1` JSON document. A conflict or rejection
+exits non-zero, so a scheduled workflow fails loudly.
+
+## 2. Discover with Work IQ or the M365 SharePoint MCP server
+
+Search is useful for finding decision documents nobody has registered. It is
+not a source of Intent. `adrp discover` classifies hits against the registry:
+
+| Status | Meaning |
+| --- | --- |
+| `unregistered` | Not under any registered source. It cannot become Intent until the board registers the source. |
+| `registered_candidate` | Under a registered source and not yet imported. The output includes the `adrp pull … --dry-run` to run next. |
+| `already_imported` | Already pulled, with its local disposition. |
+
+```bash
+adrp discover --registry .github/decisions \
+  --candidate "https://contoso.sharepoint.com/sites/security/Decisions/SEC-014.json"
+
+# Search results saved from an MCP tool call: [{"webUrl"|"url", "name"|"title"}, …]
+adrp discover --registry .github/decisions --candidates-file hits.json
+```
+
+Either MCP server can produce the hits. Both run with the user's own Microsoft
+365 permissions, so they only see what the user can see.
+
+| | Work IQ | Microsoft 365 SharePoint MCP |
+| --- | --- | --- |
+| Best for | Natural-language search across mail, chats, meetings and files | Direct, structured access to sites, libraries, folders and files |
+| Start | `npx -y @microsoft/workiq mcp`, or the `workiq@work-iq` Copilot plugin | Remote server `https://agent365.svc.cloud.microsoft/agents/tenants/<tenant-id>/servers/mcp_SharePointRemoteServer` (preview) |
+| Requires | Tenant admin consent and Microsoft 365 Copilot licensing | Agent 365 / Copilot Studio tooling enabled for the tenant |
+| Use with ADRP | Ask it to find decision records, then `adrp discover` | List the registered library, then `adrp discover` or `adrp pull` |
+
+[`deploy/mcp/copilot-mcp-config.json`](../deploy/mcp/copilot-mcp-config.json)
+shows both alongside the ADRP servers for `~/.copilot/mcp-config.json`.
+
+## 3. Serve resolution to every agent
+
+`adrp serve` exposes the deterministic reader over HTTP:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /readiness`, `/liveness`, `/health` | Probes. |
+| `POST /mcp` | MCP (Streamable HTTP, JSON responses) for Copilot Studio, M365 Copilot, GitHub Copilot and Foundry agents. |
+| `POST /invocations` | Microsoft Foundry hosted-agent invocations protocol: `{"operation": "autonomy", "scope": …, "action": …}`. `{"operation": "tools"}` lists the operations. |
+
+`adrp mcp` serves the same tools over stdio for local clients.
+
+| Tool | Answers |
+| --- | --- |
+| `adrp_resolve` | Which ratified Intent applies to this scope, and which records were excluded and why? |
+| `adrp_autonomy` | May an agent take this action? `NEVER`, `ALWAYS_ASK`, `PROCEED` or `UNRESOLVED`. |
+| `adrp_registry` | Which authorities, topics, sources and ratification policy are in force? |
+| `adrp_discover` | Are these search hits registered sources? |
+
+All tools are read-only. The service never ratifies, imports or writes Intent
+on behalf of an agent.
+
+```bash
+adrp serve --decisions .github/decisions                      # 127.0.0.1:8088
+ADRP_SERVE_API_KEY=… adrp serve --host 0.0.0.0 \
+  --decisions /decisions \
+  --pull-every 900 --pull-destination /decisions/imported \
+  --confirm-scope --accept-authority \
+  --acceptance-basis "Registered source" --accepted-by "adrp service"
+```
+
+`--pull-every` refreshes from the registered sources in the background and
+keeps serving the last good set if a pull fails. Set `ADRP_SERVE_API_KEY` to
+require an `x-api-key` header or bearer token on `/mcp` and `/invocations`
+whenever the platform does not authenticate callers for you.
+
+```mermaid
+sequenceDiagram
+    participant Agent as Copilot Studio / M365 Copilot agent
+    participant ADRP as adrp serve
+    participant Records as Resolved records
+    Agent->>ADRP: tools/call adrp_autonomy(scope, action)
+    ADRP->>Records: resolve with standing, supremacy and policy
+    Records-->>ADRP: active Intent and boundaries
+    ADRP-->>Agent: NEVER, ALWAYS_ASK, PROCEED or UNRESOLVED with record ids
+```
+
+### Microsoft Foundry hosted agent
+
+The [`Dockerfile`](../Dockerfile) builds the service for port 8088 with
+`PYTHONNOUSERSITE=1`, as hosted agents require.
+[`deploy/foundry/azure.yaml`](../deploy/foundry/azure.yaml) declares it as an
+`azure.ai.agent` service of kind `hosted` with the `invocations` protocol.
+Foundry terminates TLS and authenticates callers. Hosted agents are in
+preview, so confirm the manifest with `azd ai agent init` before `azd up`.
+
+### Azure Container Apps
+
+For a plain MCP endpoint, deploy the same image to Container Apps:
+
+```bash
+az containerapp up --name adrp-intent --resource-group <rg> \
+  --source . --ingress external --target-port 8088 \
+  --env-vars ADRP_SERVE_API_KEY=secretref:adrp-key
+```
+
+Create the `adrp-key` secret first with `az containerapp secret set`.
+Prefer Container Apps built-in authentication (Easy Auth with Entra ID) in
+front of `/mcp`; use the API key only when the client cannot present an Entra
+token.
+
+### Copilot Studio and Microsoft 365 Copilot
+
+- **Copilot Studio**: add a tool of type *Model Context Protocol*, point it at
+  `https://<host>/mcp`, and choose API key or OAuth to match the deployment.
+- **Microsoft 365 Copilot**: build the agent in Copilot Studio (above) or as a
+  declarative agent whose action is the ADRP MCP server, then publish it to
+  Microsoft 365.
+- **GitHub Copilot**: use `adrp mcp` locally, or the remote `/mcp` URL, as in
+  [`deploy/mcp/copilot-mcp-config.json`](../deploy/mcp/copilot-mcp-config.json).
+
+Instruct the agent to call `adrp_autonomy` before consequential actions and to
+treat `ALWAYS_ASK` and `UNRESOLVED` as stop-and-ask.
+
+## 4. Ratify with Entra, Key Vault and Purview
+
+The meta-spine may carry a `ratification_policy`:
+
+```json
+"ratification_policy": {
+  "identity": "entra",
+  "signature": "required",
+  "signing_keys": [
+    {"kid": "https://contoso-intent.vault.azure.net/keys/adrp/0123…", "kty": "RSA", "n": "…", "e": "AQAB"}
+  ],
+  "record_label": "ISEE Decision Record"
+}
+```
+
+| Field | Effect |
+| --- | --- |
+| `identity: entra` | Every governed record needs `ratification.identity`, proven through Microsoft Graph. If the ratifying domain has a `ratifier_group`, the identity must name that group. |
+| `signature: required` | Every governed record needs a detached RS256 JWS in `signature_ref`, made by a key pinned in `signing_keys`. |
+| `record_label` | The Purview retention label that `adrp publish` applies. |
+
+A governed record that fails the policy loses standing and is excluded from
+resolution with the reason. The meta-spine is the trust anchor: it must satisfy
+its own policy, and if it does not, resolution reports an error and ISEE
+preflight stops.
+
+```bash
+# Pin the public key once, in the meta-spine.
+adrp keys export --key-id https://contoso-intent.vault.azure.net/keys/adrp/0123…
+
+# Ratify: proves the signed-in Entra user, checks the ratifier group, signs in Key Vault.
+adrp ratify --target draft.json --output .github/decisions/SEC-014.v001.json \
+  --confirmed-by alex@contoso.com --ratifier-domain security-council \
+  --approval-meaning "Approved for production identity." \
+  --context-fingerprint sha256:… --confirm-execution-contract \
+  --registry .github/decisions \
+  --verify-identity entra --sign-key https://contoso-intent.vault.azure.net/keys/adrp/0123…
+
+# Verify offline, without calling Azure.
+adrp verify-signatures .github/decisions --registry .github/decisions
+
+# Publish to the authority's registered library and apply the retention label.
+adrp publish --target .github/decisions/SEC-014.v001.json --registry .github/decisions
+```
+
+```mermaid
+sequenceDiagram
+    participant Human as Ratifier
+    participant CLI as adrp ratify
+    participant Graph as Microsoft Graph
+    participant KV as Key Vault
+    participant SP as SharePoint
+    Human->>CLI: ratify with verify-identity and sign-key
+    CLI->>Graph: GET /me and checkMemberGroups
+    Graph-->>CLI: user, tenant and group membership
+    CLI->>KV: sign SHA-256 of fingerprint plus envelope
+    KV-->>CLI: RS256 signature
+    CLI-->>Human: immutable signed record
+    Human->>SP: adrp publish (upload, then retention label)
+```
+
+What the signature covers: the record fingerprint plus the whole ratification
+envelope, including `identity`, except `signature_ref` itself. Editing the
+approval meaning, the ratifier or the identity after signing invalidates it.
+
+What it does not prove: Entra identity is checked by the client at ratification
+time. The signature, made with a Key Vault key whose use is restricted by Azure
+RBAC, is what lets a later reader trust that check. Restrict `sign` on the key
+to the people or workflow allowed to ratify.
+
+## Testing without a tenant
+
+Point the clients at a fake endpoint:
+
+| Variable | Purpose |
+| --- | --- |
+| `ADRP_GRAPH_BASE` | Graph base URL (default `https://graph.microsoft.com/v1.0`); also for sovereign clouds. |
+| `ADRP_GRAPH_TOKEN`, `ADRP_KEYVAULT_TOKEN` | Bearer tokens; otherwise `az account get-access-token` is used. |
+| `ADRP_KEYVAULT_INSECURE_HOSTS` | Comma-separated hosts allowed to use `http` key ids (tests only). |
+| `ADRP_DECISIONS` | Default decision paths for `serve` and `mcp`. |
+| `ADRP_SERVE_API_KEY` | API key required by `serve`. |
+
+`tests/test_platforms.py` runs pull, discovery, identity, signing, publishing
+and the service against an in-process fake of Graph and Key Vault.

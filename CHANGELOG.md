@@ -4,6 +4,36 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-10
+
+### Added
+
+- `adrp pull`: import every registered source in the meta-spine (SharePoint
+  and OneDrive through Microsoft Graph, or local and `file://` folders) with
+  standing checks, unchanged/conflict detection, and `--dry-run`.
+- `adrp discover`: classify Work IQ or Microsoft 365 SharePoint MCP search hits
+  as unregistered, registered candidates, or already imported. Discovery never
+  creates Intent.
+- `adrp serve`: HTTP service for Microsoft Foundry hosted agents
+  (`/readiness`, `/invocations`) and MCP (`/mcp`), with optional API key and
+  background `--pull-every` refresh. `adrp mcp` serves the same read-only tools
+  over stdio.
+- Meta-spine `ratification_policy` (`identity: entra`, `signature: required`,
+  pinned `signing_keys`, `record_label`) and per-authority `ratifier_group`.
+  Governed records that fail the policy lose standing; a spine that fails its
+  own policy is a resolution error.
+- `adrp ratify --registry --verify-identity entra --sign-key <Key Vault key>`
+  records `ratification.identity` and a detached RS256 JWS in `signature_ref`.
+- `adrp keys export`, `adrp verify-signatures`, and `adrp publish` (upload to the
+  authority's registered library and apply the Purview retention label).
+- `Dockerfile`, `deploy/foundry/azure.yaml`, `deploy/mcp/copilot-mcp-config.json`,
+  `docs/PLATFORMS.md`, and the `adrp-discover` skill.
+
+### Compatibility
+
+- Still dependency-free. Records and registries without a
+  `ratification_policy` behave exactly as in 0.3.0.
+
 ## 0.3.0 - 2026-12-10
 
 ### Added

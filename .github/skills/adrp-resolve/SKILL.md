@@ -7,7 +7,7 @@ description: >-
   conflicts without a human.
 license: MIT
 metadata:
-  version: 0.1.0
+  version: 0.2.0
   user-invocable: true
 ---
 
@@ -30,6 +30,13 @@ metadata:
    laws; route it to an ordering record or precedent rather than choosing.
 7. Retain decision ID, record ID, version, fingerprint, scope, and outcome in the
    plan or trace.
+
+Exclusions such as `identity not verified`, `unsigned`, or `invalid signature`
+mean the record failed the meta-spine's ratification policy; report them and
+suggest `adrp verify-signatures <paths> --registry <paths>`.
+
+Outside a repository, the same resolution is available from `adrp mcp` (stdio)
+or an `adrp serve` endpoint as the `adrp_resolve` and `adrp_autonomy` tools.
 
 Errors block a resolved-policy claim. Warnings and gaps remain visible. Never
 select between genuine authority conflicts by convenience, recency, or source

@@ -241,7 +241,40 @@
                   "domain": {"type": "string", "minLength": 1},
                   "altitude": {"$ref": "#/$defs/altitude"},
                   "topics": {"$ref": "#/$defs/text_set"},
-                  "sources": {"$ref": "#/$defs/text_set"}
+                  "sources": {"$ref": "#/$defs/text_set"},
+                  "ratifier_group": {
+                    "description": "Entra group object id whose members may ratify on behalf of this domain when the policy requires Entra identity.",
+                    "type": ["string", "null"]
+                  }
+                }
+              }
+            },
+            "ratification_policy": {
+              "description": "How governed records must be ratified to keep standing. The meta-spine is the trust anchor and must satisfy its own policy.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["identity", "signature", "signing_keys", "record_label"],
+              "properties": {
+                "identity": {"enum": ["asserted", "entra"]},
+                "signature": {"enum": ["none", "required"]},
+                "signing_keys": {
+                  "description": "Pinned public RSA keys (Key Vault JWK members) that may sign ratifications.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kid", "kty", "n", "e"],
+                    "properties": {
+                      "kid": {"type": "string", "minLength": 1},
+                      "kty": {"const": "RSA"},
+                      "n": {"type": "string", "minLength": 1},
+                      "e": {"type": "string", "minLength": 1}
+                    }
+                  }
+                },
+                "record_label": {
+                  "description": "Purview retention label applied when a record is published to SharePoint.",
+                  "type": ["string", "null"]
                 }
               }
             }
@@ -314,8 +347,25 @@
             "record_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
             "context_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
             "accepted_warnings": {"type": "array", "items": {"type": "string"}},
-            "signature_ref": {"type": ["string", "null"]},
-            "ratifier_domain": {"type": "string", "minLength": 1}
+            "signature_ref": {
+              "description": "Free-form reference, or a detached RS256 JWS (jws:<header>..<signature>) over the fingerprint and this envelope without signature_ref.",
+              "type": ["string", "null"]
+            },
+            "ratifier_domain": {"type": "string", "minLength": 1},
+            "identity": {
+              "description": "Entra identity proven at ratification time through Microsoft Graph.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "tenant_id", "object_id", "user_principal_name", "group_id", "verified_at"],
+              "properties": {
+                "provider": {"const": "entra"},
+                "tenant_id": {"type": "string", "minLength": 1},
+                "object_id": {"type": "string", "minLength": 1},
+                "user_principal_name": {"type": "string", "minLength": 1},
+                "group_id": {"type": ["string", "null"]},
+                "verified_at": {"type": "string", "format": "date-time"}
+              }
+            }
           }
         }
       ]

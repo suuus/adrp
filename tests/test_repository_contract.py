@@ -34,6 +34,7 @@ class RepositoryContractTest(unittest.TestCase):
             "adrp-resolve",
             "adrp-ratify",
             "adrp-drift",
+            "adrp-discover",
         }
         actual = {
             path.parent.name

@@ -6,7 +6,7 @@ description: >-
   specialist certification, overwrite, commits, or pushes.
 license: MIT
 metadata:
-  version: 0.1.0
+  version: 0.2.0
   user-invocable: true
 ---
 
@@ -36,6 +36,12 @@ proposing domain, is not a decider or the owner, and that `expires_at` is set.
 - **Approve:** run `adrp ratify --confirm-execution-contract` (plus
   `--ratifier-domain <domain>` for governed records) to a new `vNNN.json`, run
   `adrp validate --require-ratified`, then `adrp render` to a new Markdown view.
+  When the meta-spine has a `ratification_policy`, also pass
+  `--registry <decision paths>`, and `--verify-identity entra` and/or
+  `--sign-key <pinned Key Vault key id>` as the policy requires;
+  `--confirmed-by` must be the signed-in Entra user. Offer
+  `adrp publish --target <vNNN.json> --registry <paths>` afterwards to upload
+  the record to the authority's registered library with its retention label.
 - **Revise:** change only the mutable draft, then repeat validation and review.
 - **Stop:** write no ratified artifact.
 

@@ -1,0 +1,26 @@
+# Azure Developer CLI manifest for running ADRP as a Microsoft Foundry hosted agent.
+# Hosted agents are in preview: confirm the current schema with `azd ai agent init`
+# before deploying. Foundry terminates TLS and authenticates callers; ADRP listens
+# on 8088 and answers GET /readiness and POST /invocations.
+name: adrp-intent
+infra:
+  provider: microsoft.foundry
+services:
+  adrp-intent:
+    project: ../..
+    host: azure.ai.agent
+    language: docker
+    docker:
+      path: Dockerfile
+    config:
+      kind: hosted
+      protocols:
+        - protocol: invocations
+          version: 2.0.0
+      container:
+        resources:
+          cpu: "0.5"
+          memory: 1Gi
+      env:
+        # Decisions baked into the image or mounted; pull keeps them fresh.
+        ADRP_DECISIONS: /decisions
