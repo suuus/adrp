@@ -28,6 +28,34 @@ validates, fingerprints and resolves exactly as it did in ADRP 0.2.
 
 ## 1. Altitudes and kinds
 
+```mermaid
+flowchart TD
+    EXT["External · imported statute<br/>regulator or binding standard<br/>de_jure | de_facto"]
+    subgraph ORG["Organisation"]
+        direction LR
+        SPINE[["Meta-spine registry<br/>topics · sources · court<br/>exclusive | floor"]]
+        CONST["Constitution"]
+    end
+    subgraph DOM["Domain authorities"]
+        direction LR
+        SEC["Security<br/>identity · secrets"]
+        BIZ["Business<br/>pricing"]
+        LEG["Legal<br/>data residency · retention"]
+    end
+    CELL["Cell · team statute"]
+    AGENT["Agent · operating record"]
+    EXT -. authorises .-> LEG
+    SPINE --> CONST
+    CONST --> SEC & BIZ & LEG
+    SEC --> CELL
+    CELL --> AGENT
+```
+
+Arrows point from the authority to the record that cites it in `derives_from`.
+
+Intent flows down: lower altitudes may tighten higher law, never loosen it.
+Legitimacy is traced up through `derives_from`.
+
 A `governance` block places a record in the hierarchy of law:
 
 ```json
@@ -107,6 +135,22 @@ federation explicit:
 At most one meta-spine may be active for a scope. Two active registries are a
 resolution error, and ISEE preflight stops.
 
+```mermaid
+flowchart LR
+    subgraph SP["SharePoint, repositories, policy systems"]
+        S1["sites/security/Decisions"]
+        S2["sites/business/Decisions"]
+        S3["sites/legal/Decisions"]
+    end
+    REG[["Meta-spine<br/>security → identity, secrets<br/>business → pricing<br/>legal → data residency"]]
+    IMP{{"adrp import --registry"}}
+    REPO[".github/decisions<br/>snapshot + standing sidecar"]
+    S1 & S2 & S3 --> IMP
+    REG -. checks authority, source,<br/>topics, lineage .-> IMP
+    IMP -- "standing: granted" --> REPO
+    IMP -- "standing: denied" --> REVIEW["needs_review"]
+```
+
 See [the example meta-spine](examples/SPINE-ENTERPRISE.v1.json).
 
 ## 3. Standing and traceability
@@ -162,6 +206,35 @@ applies federated law in this order:
       latest effective instant, compared in UTC; ties stay unresolved;
    7. otherwise `unresolved`, with a `topic_conflict_unresolved` warning.
 
+```mermaid
+flowchart TD
+    A["Active, in-scope, highest versions"] --> B["1 · Standing<br/>registered authority, lineage reaches a root"]
+    B --> C["2 · Silencing<br/>scoped, expiring"]
+    C --> D["3 · Precedent<br/>ruling on a challenge"]
+    D --> E["4 · Supremacy<br/>exclusive: void · floor: strip PROCEED"]
+    E --> F["5 · Standing and dependencies again"]
+    F --> G["6 · Topic control"]
+    G --> H{"Autonomy<br/>NEVER > ALWAYS ASK > PROCEED"}
+    F -. "an issuer lost standing:<br/>discard its effects and rerun" .-> B
+```
+
+```mermaid
+flowchart TD
+    T["Several active records on one topic"] --> P{"Precedent names<br/>a controlling record?"}
+    P -- yes --> W1["precedent"]
+    P -- no --> O{"Ordering ranks<br/>the domains?"}
+    O -- yes --> W2["ordering"]
+    O -- no --> N{"Topic enumerated<br/>to one domain?"}
+    N -- yes --> W3["enumerated_supremacy"]
+    N -- no --> L{"One derives from<br/>all the others?"}
+    L -- yes --> W4["lex_specialis"]
+    L -- no --> U{"One sits strictly<br/>higher?"}
+    U -- yes --> W5["lex_superior"]
+    U -- no --> Q{"Same authority, one<br/>latest effective?"}
+    Q -- yes --> W6["lex_posterior"]
+    Q -- no --> X["unresolved<br/>PROCEED becomes ALWAYS ASK"]
+```
+
 The result gains a `governance` object:
 
 ```json
@@ -192,6 +265,15 @@ conflict is `unresolved`, the outcome becomes `ALWAYS_ASK` and those topics are
 listed in `escalated_topics`. An independent, uncontested permission still
 yields `PROCEED`. An unresolved conflict of laws cannot authorise autonomous
 action.
+
+### Exclusive or floor
+
+```mermaid
+flowchart LR
+    R["Business record on identity<br/>(owned by Security)<br/>PROCEED: disable MFA on kiosks<br/>NEVER: share admin accounts"]
+    R -- exclusive --> V["void<br/>whole record excluded"]
+    R -- floor --> F["kept, tightening only<br/>PROCEED removed<br/>NEVER kept"]
+```
 
 ## 5. Silencing, ordering and precedent
 
@@ -265,6 +347,18 @@ Discovery tools such as Work IQ may find candidate records. Only the exact bytes
 fetched and imported this way, become Intent.
 
 ## 8. Challenges and Evidence
+
+```mermaid
+sequenceDiagram
+    participant D as ADRP decision
+    participant E as AERP Evidence
+    participant C as Court domain
+    participant R as adrp resolve
+    E->>D: assessment or drift bound to the decision fingerprint
+    C->>C: ratify precedent citing the Evidence in challenge_refs
+    C-->>D: ruling.suspended or ruling.controlling
+    R->>R: exclude the suspended record, the topic follows the ruling
+```
 
 A challenge is Evidence, not Intent. Capture it in AERP as an assessment or drift
 record bound to the challenged decision's fingerprint. The ruling is Intent: a
