@@ -4,6 +4,32 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-10
+
+### Added
+
+- Federated Intent: optional `governance` block with kind, altitude, issuing
+  authority, topics, and `derives_from` lineage.
+- `meta-spine` registry records with enumerated topics, registered sources, an
+  optional court domain, and an enterprise `enumerated_topic_mode`
+  (`exclusive` or `floor`).
+- Resolution applies standing and traceability, silencing, precedent, and
+  enumerated supremacy, and reports per-topic control (precedent, ordering,
+  enumerated supremacy, lex specialis, lex superior, lex posterior).
+- `adrp autonomy` escalates `PROCEED` to `ALWAYS_ASK` on unresolved conflicts
+  of laws and reports `escalated_topics`.
+- `adrp import --registry` checks standing; sidecars record `standing`.
+- `adrp ratify --ratifier-domain`; governed records require a cross-domain
+  ratifier, forbid self-ratification, and must set `expires_at`.
+- `docs/FEDERATION.md` and an example meta-spine registry.
+
+### Compatibility
+
+- Records without `governance` validate, fingerprint, and resolve unchanged.
+  Resolution output gains a `governance` object; existing keys are unchanged.
+
+## 0.2.0
+
 - Add human-confirmed, fingerprinted execution contracts to ADRP Intent.
 - Require a confirmed, resolved contract before ratification.
 - Position ADRP as the durable Intent record layer of the ISEE Framework.

@@ -21,7 +21,7 @@ from typing import Any
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -101,6 +101,38 @@ SOURCE_KEYS = {
     "accepted_by",
     "scope_confirmed",
     "authority_accepted",
+}
+# Federated Intent: lower rank means higher law.
+ALTITUDES = {"external": 0, "organisation": 1, "domain": 2, "cell": 3, "agent": 4}
+GOVERNANCE_KINDS = {
+    "constitution",
+    "statute",
+    "imported-statute",
+    "precedent",
+    "silencing",
+    "ordering",
+    "meta-spine",
+}
+PROCEDURAL_KINDS = {"meta-spine", "precedent", "silencing", "ordering"}
+GOVERNANCE_BASE_KEYS = {"kind", "altitude", "authority_domain", "topics", "derives_from"}
+GOVERNANCE_KIND_KEYS = {
+    "meta-spine": "registry",
+    "silencing": "suspension",
+    "ordering": "priority",
+    "precedent": "ruling",
+    "imported-statute": "force",
+}
+ENUMERATED_TOPIC_MODES = {"exclusive", "floor"}
+RATIFICATION_KEYS = {
+    "status",
+    "timestamp",
+    "confirmed_by",
+    "authority_role",
+    "approval_meaning",
+    "record_fingerprint",
+    "context_fingerprint",
+    "accepted_warnings",
+    "signature_ref",
 }
 QUALITY_DIMENSIONS = {
     "clarity",
@@ -275,14 +307,116 @@ def validate_execution_contract(value: Any) -> None:
         fail(contract["controls"], "mapped_controls execution_contract must declare at least one control")
 
 
+def validate_governance(value: Any, record: dict[str, Any]) -> None:
+    fail(isinstance(value, dict) and "kind" in value, "governance must be an object with a kind")
+    kind = value["kind"]
+    fail(kind in GOVERNANCE_KINDS, "governance.kind is invalid")
+    extra = GOVERNANCE_KIND_KEYS.get(kind)
+    exact_keys(value, GOVERNANCE_BASE_KEYS | ({extra} if extra else set()), "governance")
+    fail(value["altitude"] in ALTITUDES, "governance.altitude is invalid")
+    text(value["authority_domain"], "governance.authority_domain")
+    text_list(value["topics"], "governance.topics", unique=True)
+    text_list(value["derives_from"], "governance.derives_from", unique=True)
+    fail(record["decision_id"] not in value["derives_from"], "governance.derives_from must not reference itself")
+    if kind not in PROCEDURAL_KINDS:
+        fail(value["topics"], f"{kind} records must declare governance.topics")
+    if kind == "imported-statute":
+        fail(value["force"] in {"de_jure", "de_facto"}, "governance.force must be de_jure or de_facto")
+        fail(value["altitude"] == "external", "imported-statute records must sit at external altitude")
+    elif kind == "meta-spine":
+        registry = exact_keys(
+            value["registry"],
+            {"enumerated_topic_mode", "authorities", "court_domain"},
+            "governance.registry",
+        )
+        fail(
+            registry["enumerated_topic_mode"] in ENUMERATED_TOPIC_MODES,
+            "governance.registry.enumerated_topic_mode must be exclusive or floor",
+        )
+        text(registry["court_domain"], "governance.registry.court_domain", nullable=True)
+        fail(isinstance(registry["authorities"], list), "governance.registry.authorities must be an array")
+        owners: dict[str, str] = {}
+        domains: list[str] = []
+        for index, item in enumerate(registry["authorities"]):
+            label = f"governance.registry.authorities[{index}]"
+            entry = exact_keys(item, {"domain", "altitude", "topics", "sources"}, label)
+            text(entry["domain"], f"{label}.domain")
+            fail(entry["altitude"] in ALTITUDES, f"{label}.altitude is invalid")
+            text_list(entry["topics"], f"{label}.topics", unique=True)
+            text_list(entry["sources"], f"{label}.sources", unique=True)
+            domains.append(entry["domain"])
+            for topic in entry["topics"]:
+                key = normalize_text(topic)
+                fail(key not in owners, f"topic {topic} is enumerated to more than one authority")
+                owners[key] = entry["domain"]
+        fail(len(domains) == len(set(domains)), "governance.registry.authorities domains must be unique")
+    elif kind == "silencing":
+        suspension = exact_keys(value["suspension"], {"targets", "scope", "reason"}, "governance.suspension")
+        text_list(suspension["targets"], "governance.suspension.targets", unique=True)
+        fail(suspension["targets"], "governance.suspension.targets must not be empty")
+        fail(record["decision_id"] not in suspension["targets"], "a silencing record must not silence itself")
+        text_list(suspension["scope"], "governance.suspension.scope", unique=True)
+        text(suspension["reason"], "governance.suspension.reason")
+        fail(record["lifecycle"]["expires_at"] is not None, "silencing records must set lifecycle.expires_at")
+    elif kind == "ordering":
+        priority = exact_keys(value["priority"], {"topic", "scope", "order"}, "governance.priority")
+        text(priority["topic"], "governance.priority.topic")
+        text_list(priority["scope"], "governance.priority.scope", unique=True)
+        text_list(priority["order"], "governance.priority.order", unique=True)
+        fail(len(priority["order"]) >= 2, "governance.priority.order must rank at least two domains")
+    elif kind == "precedent":
+        ruling = exact_keys(
+            value["ruling"],
+            {"topic", "controlling", "suspended", "challenge_refs"},
+            "governance.ruling",
+        )
+        text(ruling["topic"], "governance.ruling.topic")
+        text(ruling["controlling"], "governance.ruling.controlling", nullable=True)
+        text_list(ruling["suspended"], "governance.ruling.suspended", unique=True)
+        text_list(ruling["challenge_refs"], "governance.ruling.challenge_refs", unique=True)
+        fail(ruling["challenge_refs"], "precedent records must cite at least one challenge")
+        fail(
+            ruling["controlling"] not in ruling["suspended"],
+            "governance.ruling.controlling must not also be suspended",
+        )
+
+
+def validate_governed_ratification(record: dict[str, Any], ratification: dict[str, Any]) -> None:
+    # Separation of powers is part of validity, so editing the envelope cannot bypass it.
+    domain = ratification.get("ratifier_domain")
+    fail(
+        isinstance(domain, str) and bool(domain.strip()),
+        "governed records require ratification.ratifier_domain (--ratifier-domain)",
+    )
+    fail(
+        normalize_text(domain) != normalize_text(record["governance"]["authority_domain"]),
+        "governed records must be ratified by an authority outside the proposing domain",
+    )
+    proposers = {
+        normalize_text(value)
+        for value in [*record["authority"]["deciders"], record["authority"]["decision_owner"] or ""]
+        if value
+    }
+    fail(
+        normalize_text(ratification["confirmed_by"]) not in proposers,
+        "self-ratification is not allowed; the ratifier must not be a decider or the decision owner",
+    )
+    fail(
+        record["lifecycle"]["expires_at"] is not None,
+        "governed records require lifecycle.expires_at (sunset by default)",
+    )
+
+
 def validate_record(record: dict[str, Any], *, require_ratified: bool = False) -> None:
     fail(isinstance(record, dict), "record must be an object")
-    legacy_keys = TOP_LEVEL_KEYS - {"execution_contract"}
+    allowed = set(TOP_LEVEL_KEYS)
+    if "execution_contract" not in record:
+        allowed.discard("execution_contract")
+    if "governance" in record:
+        allowed.add("governance")
+    exact_keys(record, allowed, "record")
     if "execution_contract" in record:
-        exact_keys(record, TOP_LEVEL_KEYS, "record")
         validate_execution_contract(record["execution_contract"])
-    else:
-        exact_keys(record, legacy_keys, "record")
     fail(record["schema_version"] == SCHEMA_VERSION, f"schema_version must be {SCHEMA_VERSION}")
     fail(isinstance(record["decision_id"], str) and DECISION_ID.fullmatch(record["decision_id"]) is not None, "decision_id is invalid")
     try:
@@ -394,26 +528,21 @@ def validate_record(record: dict[str, Any], *, require_ratified: bool = False) -
     for key in autonomy:
         text_list(autonomy[key], f"autonomy.{key}")
 
+    if "governance" in record:
+        validate_governance(record["governance"], record)
+
     ratification = record["ratification"]
     if record["status"] in {"ratified", "effective"} or require_ratified:
-        item = exact_keys(
-            ratification,
-            {
-                "status",
-                "timestamp",
-                "confirmed_by",
-                "authority_role",
-                "approval_meaning",
-                "record_fingerprint",
-                "context_fingerprint",
-                "accepted_warnings",
-                "signature_ref",
-            },
-            "ratification",
-        )
+        fail(isinstance(ratification, dict), "ratification must be an object")
+        envelope = RATIFICATION_KEYS | ({"ratifier_domain"} if "ratifier_domain" in ratification else set())
+        item = exact_keys(ratification, envelope, "ratification")
+        if "ratifier_domain" in item:
+            text(item["ratifier_domain"], "ratification.ratifier_domain")
         fail(item["status"] == "ratified", "ratification.status must be ratified")
         timestamp(item["timestamp"], "ratification.timestamp")
         text(item["confirmed_by"], "ratification.confirmed_by")
+        if "governance" in record:
+            validate_governed_ratification(record, item)
         text(item["authority_role"], "ratification.authority_role", nullable=True)
         text(item["approval_meaning"], "ratification.approval_meaning")
         fail(isinstance(item["record_fingerprint"], str) and FINGERPRINT.fullmatch(item["record_fingerprint"]) is not None, "ratification.record_fingerprint is invalid")
@@ -466,7 +595,17 @@ def assess_record(record: dict[str, Any], as_of: datetime) -> dict[str, Any]:
 
 
 def validate_source_metadata(metadata: dict[str, Any]) -> None:
-    exact_keys(metadata, SOURCE_KEYS, "source metadata")
+    fail(isinstance(metadata, dict), "source metadata must be an object")
+    exact_keys(metadata, SOURCE_KEYS | ({"standing"} & set(metadata)), "source metadata")
+    if "standing" in metadata:
+        standing = exact_keys(metadata["standing"], {"registry", "standing", "reasons"}, "standing")
+        text(standing["registry"], "standing.registry")
+        fail(standing["standing"] in {"granted", "denied"}, "standing.standing must be granted or denied")
+        text_list(standing["reasons"], "standing.reasons")
+        fail(
+            standing["standing"] == "granted" or metadata["local_disposition"] != "accepted",
+            "imports without standing cannot be accepted",
+        )
     fail(
         metadata["schema_version"] == SOURCE_SCHEMA_VERSION,
         f"schema_version must be {SOURCE_SCHEMA_VERSION}",
@@ -776,6 +915,11 @@ def inspect_record(
         "gaps": record["gaps"],
         "source_metadata_path": str(source_path) if source_metadata else None,
     }
+    if "governance" in record:
+        result["governance"] = record["governance"]
+        result["effective_at"] = record["lifecycle"]["effective_at"] or (
+            record["ratification"] or {}
+        ).get("timestamp")
     if source_metadata:
         result["source_uri"] = source_metadata["source_uri"]
         result["source_assessment"] = source_metadata["assessment"]
@@ -792,6 +936,386 @@ def scope_matches(record_scope: list[str], requested_scopes: list[str]) -> bool:
     normalized_record_scope = {normalize_text(value) for value in record_scope}
     normalized_requested = {normalize_text(value) for value in requested_scopes}
     return bool(normalized_record_scope & normalized_requested) or "*" in normalized_record_scope
+
+
+def altitude_rank(entry: dict[str, Any]) -> int:
+    governance = entry.get("governance")
+    return ALTITUDES[governance["altitude"]] if governance else ALTITUDES["domain"]
+
+
+def is_root(governance: dict[str, Any]) -> bool:
+    return governance["kind"] in {"meta-spine", "constitution", "imported-statute"} or governance["altitude"] == "external"
+
+
+def moment_of(entry: dict[str, Any]) -> datetime | None:
+    value = entry.get("effective_at")
+    return parse_moment(value, "effective_at") if value else None
+
+
+def exclude(
+    selected: dict[str, dict[str, Any]],
+    excluded: list[dict[str, Any]],
+    decision_id: str,
+    reasons: list[str],
+) -> None:
+    entry = selected.pop(decision_id)
+    excluded.append(
+        {
+            "decision_id": decision_id,
+            "record_id": entry["record_id"],
+            "path": entry["path"],
+            "reasons": reasons,
+        }
+    )
+
+
+def ancestors(decision_id: str, selected: dict[str, dict[str, Any]]) -> set[str]:
+    seen: set[str] = set()
+    pending = list(selected[decision_id].get("governance", {}).get("derives_from", []))
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in selected:
+            continue
+        seen.add(current)
+        pending.extend(selected[current].get("governance", {}).get("derives_from", []))
+    return seen
+
+
+def has_authority_over(issuer: dict[str, Any], target: dict[str, Any]) -> bool:
+    """A suspending or superseding issuer needs the target's domain or an equal or higher altitude."""
+    governance = issuer["governance"]
+    target_governance = target.get("governance")
+    if target_governance and target_governance["kind"] == "meta-spine":
+        return False
+    if target_governance and target_governance.get("force") == "de_jure" and governance["altitude"] != "external":
+        return False
+    same_domain = bool(target_governance) and target_governance["authority_domain"] == governance["authority_domain"]
+    return same_domain or ALTITUDES[governance["altitude"]] <= altitude_rank(target)
+
+
+def apply_governance(
+    selected: dict[str, dict[str, Any]],
+    excluded: list[dict[str, Any]],
+    warnings: list[dict[str, Any]],
+    errors: list[dict[str, str]],
+    scopes: list[str],
+) -> dict[str, Any]:
+    """Apply federated law until no effect rests on an issuer that lost standing."""
+    banned: dict[str, dict[str, Any]] = {}
+    while True:
+        trial = {key: dict(entry) for key, entry in selected.items() if key not in banned}
+        trial_excluded: list[dict[str, Any]] = []
+        trial_warnings: list[dict[str, Any]] = []
+        trial_errors: list[dict[str, str]] = []
+        issuers: set[str] = set()
+        summary = governance_pass(trial, trial_excluded, trial_warnings, trial_errors, scopes, issuers)
+        fallen = {
+            item["decision_id"]: item
+            for item in trial_excluded
+            if item["decision_id"] in issuers
+        }
+        if not fallen:
+            break
+        banned.update(fallen)
+    selected.clear()
+    selected.update(trial)
+    excluded.extend(banned.values())
+    excluded.extend(trial_excluded)
+    warnings.extend(trial_warnings)
+    errors.extend(trial_errors)
+    return summary
+
+
+def governance_pass(
+    selected: dict[str, dict[str, Any]],
+    excluded: list[dict[str, Any]],
+    warnings: list[dict[str, Any]],
+    errors: list[dict[str, str]],
+    scopes: list[str],
+    issuers: set[str],
+) -> dict[str, Any]:
+    def governed(kind: str | None = None) -> list[str]:
+        return sorted(
+            key
+            for key, entry in selected.items()
+            if entry.get("governance")
+            and (kind is None or entry["governance"]["kind"] == kind)
+        )
+
+    spines = governed("meta-spine")
+    if len(spines) > 1:
+        errors.append(
+            {
+                "path": ", ".join(selected[key]["path"] for key in spines),
+                "error": "more than one active meta-spine registry: " + ", ".join(spines),
+            }
+        )
+    spine_id = spines[0] if len(spines) == 1 else None
+    registry = selected[spine_id]["governance"]["registry"] if spine_id else None
+    owners: dict[str, str] = {}
+    registered: set[str] = set()
+    if registry:
+        for authority in registry["authorities"]:
+            registered.add(authority["domain"])
+            for topic in authority["topics"]:
+                owners[normalize_text(topic)] = authority["domain"]
+        if registry["court_domain"]:
+            registered.add(registry["court_domain"])
+    mode = registry["enumerated_topic_mode"] if registry else None
+
+    def enforce_standing() -> None:
+        # Legitimacy is reachability from a root through active, equal-or-higher ancestors.
+        keys = governed()
+        legitimate = {key for key in keys if is_root(selected[key]["governance"])}
+        reasons: dict[str, list[str]] = {}
+        for key in keys:
+            governance = selected[key]["governance"]
+            problems: list[str] = []
+            if (
+                registry
+                and governance["kind"] != "meta-spine"
+                and governance["altitude"] != "external"
+                and governance["authority_domain"] not in registered
+            ):
+                problems.append(
+                    f"no standing: authority domain {governance['authority_domain']} is not registered in {spine_id}"
+                )
+            if not is_root(governance) and not governance["derives_from"]:
+                problems.append("untraceable: no derives_from chain to a higher authority")
+            for parent in governance["derives_from"]:
+                if parent not in selected:
+                    problems.append(f"untraceable: ancestor {parent} is not active")
+                elif not selected[parent].get("governance"):
+                    problems.append(f"untraceable: ancestor {parent} has no governance lineage")
+                elif altitude_rank(selected[parent]) > ALTITUDES[governance["altitude"]]:
+                    problems.append(f"untraceable: ancestor {parent} sits at a lower altitude")
+            if problems:
+                reasons[key] = problems
+                legitimate.discard(key)
+        changed = True
+        while changed:
+            changed = False
+            for key in keys:
+                if key in legitimate or key in reasons:
+                    continue
+                if all(parent in legitimate for parent in selected[key]["governance"]["derives_from"]):
+                    legitimate.add(key)
+                    changed = True
+        for key in keys:
+            if key not in legitimate:
+                exclude(
+                    selected,
+                    excluded,
+                    key,
+                    reasons.get(key) or ["untraceable: lineage never reaches a root authority"],
+                )
+
+    enforce_standing()
+
+    def suspend(issuer: str, target: str, reason: str, warning: str) -> None:
+        if target not in selected:
+            return
+        if not has_authority_over(selected[issuer], selected[target]):
+            warnings.append({"type": warning, "decision_id": issuer, "target": target})
+            return
+        issuers.add(issuer)
+        exclude(selected, excluded, target, [reason])
+
+    # Silencing: time-bounded, scoped suspension.
+    for key in governed("silencing"):
+        if key not in selected:
+            continue
+        suspension = selected[key]["governance"]["suspension"]
+        if not scope_matches(suspension["scope"], scopes):
+            continue
+        for target in suspension["targets"]:
+            suspend(
+                key,
+                target,
+                f"silenced by {key} until {selected[key]['expires_at']}: {suspension['reason']}",
+                "silencing_without_authority",
+            )
+
+    # Precedent: rulings on challenges suspend or confirm Intent for a topic.
+    court = registry["court_domain"] if registry else None
+    courts: list[str] = []
+    for key in governed("precedent"):
+        if key not in selected:
+            continue
+        governance = selected[key]["governance"]
+        if (court and governance["authority_domain"] != court) or (
+            not court and ALTITUDES[governance["altitude"]] > ALTITUDES["organisation"]
+        ):
+            warnings.append({"type": "precedent_without_jurisdiction", "decision_id": key})
+            continue
+        courts.append(key)
+        ruling = governance["ruling"]
+        for target in ruling["suspended"]:
+            if target in selected and selected[target].get("governance", {}).get("kind") == "meta-spine":
+                warnings.append({"type": "precedent_without_jurisdiction", "decision_id": key, "target": target})
+                continue
+            if target in selected:
+                issuers.add(key)
+                exclude(
+                    selected,
+                    excluded,
+                    target,
+                    [f"suspended by precedent {key} on topic {ruling['topic']}"],
+                )
+
+    # Supersession and invalidation by governed issuers need authority over the target.
+    for key in governed():
+        if key not in selected:
+            continue
+        relationships = selected[key]["relationships"]
+        for relation, label in (("supersedes", "superseded by"), ("invalidates", "invalidated by")):
+            target = relationships[relation]
+            if target and target != key:
+                suspend(key, target, f"{label} {key}", "relationship_without_authority")
+
+    # Enumerated supremacy: exclusive voids trespass; floor keeps only tightening statements.
+    for key in governed():
+        entry = selected.get(key)
+        if not entry:
+            continue
+        governance = entry["governance"]
+        if governance["kind"] in PROCEDURAL_KINDS | {"constitution"} or governance["altitude"] == "external":
+            continue
+        trespass = sorted(
+            topic
+            for topic in governance["topics"]
+            if owners.get(normalize_text(topic)) not in {None, governance["authority_domain"]}
+        )
+        if not trespass:
+            continue
+        if mode == "exclusive":
+            exclude(
+                selected,
+                excluded,
+                key,
+                [
+                    f"void: topic {topic} is enumerated to {owners[normalize_text(topic)]}"
+                    for topic in trespass
+                ],
+            )
+        elif entry["autonomy"]["proceed"]:
+            entry["voided_autonomy"] = {"proceed": entry["autonomy"]["proceed"]}
+            entry["autonomy"] = {**entry["autonomy"], "proceed": []}
+            warnings.append(
+                {"type": "floor_applied", "decision_id": key, "topics": trespass}
+            )
+
+    enforce_standing()
+    if governed():
+        while True:
+            present = set(selected)
+            for key in sorted(present):
+                missing = [
+                    dependency
+                    for dependency in selected[key]["relationships"]["depends_on"]
+                    if dependency not in present
+                ]
+                if missing:
+                    exclude(
+                        selected,
+                        excluded,
+                        key,
+                        [f"missing active dependency: {value}" for value in missing],
+                    )
+            enforce_standing()
+            if set(selected) == present:
+                break
+
+    # Topic control: precedent, ordering, enumerated owner, lex specialis, lex superior, lex posterior.
+    rulings: dict[str, str] = {}
+    for key in courts:
+        if key in selected:
+            ruling = selected[key]["governance"]["ruling"]
+            if ruling["controlling"]:
+                issuers.add(key)
+                rulings[normalize_text(ruling["topic"])] = ruling["controlling"]
+    orderings = [
+        selected[key]["governance"]["priority"]
+        for key in governed("ordering")
+        if scope_matches(selected[key]["governance"]["priority"]["scope"], scopes)
+    ]
+    by_topic: dict[str, list[str]] = {}
+    labels: dict[str, str] = {}
+    for key in governed():
+        governance = selected[key]["governance"]
+        if governance["kind"] in PROCEDURAL_KINDS:
+            continue
+        for topic in governance["topics"]:
+            normalized = normalize_text(topic)
+            labels.setdefault(normalized, topic)
+            by_topic.setdefault(normalized, []).append(key)
+
+    topics: list[dict[str, Any]] = []
+    for normalized, members in sorted(by_topic.items()):
+        candidates = sorted(members)
+        rule = "sole_authority"
+        if len(candidates) > 1:
+            rule = "unresolved"
+            domain_of = {key: selected[key]["governance"]["authority_domain"] for key in candidates}
+            if rulings.get(normalized) in candidates:
+                candidates, rule = [rulings[normalized]], "precedent"
+            for priority in orderings:
+                if rule != "unresolved" or normalize_text(priority["topic"]) != normalized:
+                    continue
+                for domain in priority["order"]:
+                    narrowed = [key for key in candidates if domain_of[key] == domain]
+                    if narrowed:
+                        candidates = narrowed
+                        rule = "ordering" if len(narrowed) == 1 else rule
+                        break
+            owner = owners.get(normalized)
+            if rule == "unresolved" and owner:
+                narrowed = [key for key in candidates if domain_of[key] == owner]
+                if narrowed:
+                    candidates = narrowed
+                    rule = "enumerated_supremacy" if len(narrowed) == 1 else rule
+            if rule == "unresolved":
+                specialised = [
+                    key for key in candidates
+                    if set(candidates) - {key} <= ancestors(key, selected)
+                ]
+                if len(specialised) == 1:
+                    candidates, rule = specialised, "lex_specialis"
+            if rule == "unresolved":
+                top = min(altitude_rank(selected[key]) for key in candidates)
+                highest = [key for key in candidates if altitude_rank(selected[key]) == top]
+                if len(highest) == 1:
+                    candidates, rule = highest, "lex_superior"
+            if rule == "unresolved" and len({domain_of[key] for key in candidates}) == 1:
+                dated = [(moment_of(selected[key]), key) for key in candidates]
+                if all(moment is not None for moment, _ in dated):
+                    latest = max(moment for moment, _ in dated)
+                    newest = [key for moment, key in dated if moment == latest]
+                    if len(newest) == 1:
+                        candidates, rule = newest, "lex_posterior"
+        controlling = candidates[0] if rule != "unresolved" else None
+        if rule == "unresolved":
+            warnings.append(
+                {
+                    "type": "topic_conflict_unresolved",
+                    "topic": labels[normalized],
+                    "decision_ids": sorted(members),
+                }
+            )
+        topics.append(
+            {
+                "topic": labels[normalized],
+                "records": sorted(members),
+                "controlling": controlling,
+                "rule": rule,
+            }
+        )
+
+    return {
+        "registry": spine_id if spine_id in selected else None,
+        "enumerated_topic_mode": mode if spine_id in selected else None,
+        "topics": topics,
+    }
 
 
 def resolve_records(
@@ -869,8 +1393,23 @@ def resolve_records(
 
     removed: dict[str, list[str]] = {}
     for entry in list(selected.values()):
+        if "governance" in entry:
+            continue  # governed issuers act only after their standing is established
         supersedes = entry["relationships"]["supersedes"]
         invalidates = entry["relationships"]["invalidates"]
+        for target in (supersedes, invalidates):
+            if target and target in selected and "governance" in selected[target]:
+                warnings.append(
+                    {
+                        "type": "relationship_without_authority",
+                        "decision_id": entry["decision_id"],
+                        "target": target,
+                    }
+                )
+        if supersedes and "governance" in selected.get(supersedes, {}):
+            supersedes = None
+        if invalidates and "governance" in selected.get(invalidates, {}):
+            invalidates = None
         if supersedes and supersedes in selected and supersedes != entry["decision_id"]:
             removed.setdefault(supersedes, []).append(
                 f"superseded by {entry['decision_id']}"
@@ -913,6 +1452,8 @@ def resolve_records(
             }
         )
 
+    governance = apply_governance(selected, excluded, warnings, errors, scopes)
+
     authority_conflicts = [
         entry["decision_id"]
         for entry in selected.values()
@@ -938,6 +1479,7 @@ def resolve_records(
         ),
         "warnings": warnings,
         "errors": errors,
+        "governance": governance,
         "summary": {
             "files_scanned": len(files),
             "records_found": len(entries),
@@ -1146,6 +1688,52 @@ def assess_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def import_standing(
+    record: dict[str, Any], target: Path, source_uri: str, registry_targets: list[str], as_of: datetime
+) -> dict[str, Any]:
+    """Resolve the candidate together with the registry set so import and resolution agree."""
+    registry_resolution = resolve_records(registry_targets, as_of=as_of, scopes=[])
+    fail(not registry_resolution["errors"], "registry resolution contains errors")
+    spine_id = registry_resolution["governance"]["registry"]
+    fail(spine_id is not None, "no active meta-spine registry found in --registry targets")
+    spine = next(item for item in registry_resolution["active"] if item["decision_id"] == spine_id)
+    registry = spine["governance"]["registry"]
+    reasons: list[str] = []
+    governance = record.get("governance")
+    if not governance:
+        reasons.append("record has no governance block; authority and topics cannot be checked")
+    else:
+        authorities = {item["domain"]: item for item in registry["authorities"]}
+        authority = authorities.get(governance["authority_domain"])
+        if authority is None and governance["authority_domain"] == registry["court_domain"]:
+            reasons.append(
+                f"court domain {governance['authority_domain']} has no registered sources; list it in registry.authorities"
+            )
+        elif authority is not None and not any(
+            source_uri.startswith(prefix) for prefix in authority["sources"]
+        ):
+            reasons.append(
+                f"source {source_uri} is not a registered source for {governance['authority_domain']}"
+            )
+        combined = resolve_records([*registry_targets, str(target)], as_of=as_of, scopes=[])
+        if combined["governance"]["registry"] != spine_id:
+            reasons.append("importing this record would change or remove the active registry")
+        if not any(item["record_id"] == record["record_id"] for item in combined["active"]):
+            outcome = next(
+                (item for item in combined["excluded"] if item["record_id"] == record["record_id"]),
+                None,
+            )
+            if outcome is None:
+                reasons.append(f"another version of {record['decision_id']} is active in the registry set")
+            else:
+                reasons.extend(outcome["reasons"])
+    return {
+        "registry": spine_id,
+        "standing": "denied" if reasons else "granted",
+        "reasons": reasons,
+    }
+
+
 def import_command(args: argparse.Namespace) -> int:
     source = Path(args.target)
     snapshot = Path(args.snapshot)
@@ -1156,11 +1744,17 @@ def import_command(args: argparse.Namespace) -> int:
         "+00:00", "Z"
     )
     timestamp(retrieved_at, "retrieved_at")
+    standing = (
+        import_standing(record, source, args.source_uri, args.registry, assessment_time(args.as_of))
+        if args.registry
+        else None
+    )
 
     accepted = (
         assessment["eligibility"] == "eligible"
         and args.confirm_scope
         and args.accept_authority
+        and (standing is None or standing["standing"] == "granted")
     )
     if accepted:
         fail(bool(args.acceptance_basis), "accepted imports require --acceptance-basis")
@@ -1190,6 +1784,8 @@ def import_command(args: argparse.Namespace) -> int:
         "scope_confirmed": bool(args.confirm_scope),
         "authority_accepted": bool(args.accept_authority),
     }
+    if standing is not None:
+        metadata["standing"] = standing
     validate_source_metadata(metadata)
 
     atomic_create_bytes(snapshot, raw)
@@ -1209,6 +1805,7 @@ def import_command(args: argparse.Namespace) -> int:
                 "source_digest": metadata["source_digest"],
                 "local_disposition": disposition,
                 "assessment": assessment,
+                "standing": standing,
             }
         )
     )
@@ -1310,6 +1907,8 @@ def ratify_command(args: argparse.Namespace) -> int:
         args.confirm_execution_contract,
         "pass --confirm-execution-contract after reviewing the execution contract",
     )
+    if "governance" in record:
+        fail(bool(args.ratifier_domain), "governed records require --ratifier-domain")
     record["status"] = "ratified"
     record["ratification"] = None
     digest = fingerprint(record)
@@ -1324,6 +1923,8 @@ def ratify_command(args: argparse.Namespace) -> int:
         "accepted_warnings": args.accepted_warning,
         "signature_ref": args.signature_ref,
     }
+    if args.ratifier_domain:
+        record["ratification"]["ratifier_domain"] = args.ratifier_domain
     validate_record(record, require_ratified=True)
     atomic_create(output, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({
@@ -1386,11 +1987,30 @@ def autonomy_command(args: argparse.Namespace) -> int:
     else:
         outcome = "UNRESOLVED"
 
+    # An unresolved conflict of laws cannot authorise autonomous action.
+    contested = {
+        topic["topic"]: set(topic["records"])
+        for topic in resolution["governance"]["topics"]
+        if topic["rule"] == "unresolved"
+    }
+    contested_ids = set().union(*contested.values()) if contested else set()
+    escalations: list[str] = []
+    if outcome == "PROCEED" and all(
+        match["decision_id"] in contested_ids for match in matches["proceed"]
+    ):
+        escalations = sorted(
+            topic
+            for topic, members in contested.items()
+            if any(match["decision_id"] in members for match in matches["proceed"])
+        )
+        outcome = "ALWAYS_ASK"
+
     result = {
         "schema_version": "adrp-autonomy/v1",
         "action": args.action,
         "outcome": outcome,
         "matches": matches,
+        "escalated_topics": escalations,
         "resolution_summary": resolution["summary"],
         "resolution_warnings": resolution["warnings"],
         "resolution_errors": resolution["errors"],
@@ -1622,6 +2242,12 @@ def parser() -> argparse.ArgumentParser:
     import_record.add_argument("--accept-authority", action="store_true")
     import_record.add_argument("--acceptance-basis")
     import_record.add_argument("--accepted-by")
+    import_record.add_argument(
+        "--registry",
+        action="append",
+        default=[],
+        help="decision files or directories holding the active meta-spine and lineage; checks standing",
+    )
     import_record.set_defaults(handler=import_command)
 
     check_source = commands.add_parser(
@@ -1659,6 +2285,10 @@ def parser() -> argparse.ArgumentParser:
     )
     ratify.add_argument("--accepted-warning", action="append", default=[])
     ratify.add_argument("--signature-ref")
+    ratify.add_argument(
+        "--ratifier-domain",
+        help="authority domain of the ratifier; required for governance records and must differ from the proposing domain",
+    )
     ratify.add_argument("--timestamp")
     ratify.set_defaults(handler=ratify_command)
 

@@ -64,6 +64,7 @@ class RepositoryContractTest(unittest.TestCase):
             ROOT / "schemas/ape-decision-source-v1.schema.json",
             ROOT / "schemas/adrp-quality-assessment-v1.schema.json",
             ROOT / "docs/examples/ADR-SECURITY-GATE.v1.json",
+            ROOT / "docs/examples/SPINE-ENTERPRISE.v1.json",
             ROOT / "docs/examples/source-intake-quality.v1.json",
             ROOT / "plugin.json",
             ROOT / ".github/plugin/marketplace.json",

@@ -29,7 +29,12 @@ Resolve the CLI and validate the draft. Present:
 If the contract is missing or unresolved, return it for revision. Otherwise
 ask `Approve`, `Revise`, or `Stop` for the displayed draft and contract.
 
-- **Approve:** run `adrp ratify --confirm-execution-contract` to a new `vNNN.json`, run
+For a record with a `governance` block, also show kind, altitude, authority
+domain, topics, and `derives_from`, and confirm that the ratifier sits outside the
+proposing domain, is not a decider or the owner, and that `expires_at` is set.
+
+- **Approve:** run `adrp ratify --confirm-execution-contract` (plus
+  `--ratifier-domain <domain>` for governed records) to a new `vNNN.json`, run
   `adrp validate --require-ratified`, then `adrp render` to a new Markdown view.
 - **Revise:** change only the mutable draft, then repeat validation and review.
 - **Stop:** write no ratified artifact.

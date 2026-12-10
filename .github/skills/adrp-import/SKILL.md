@@ -20,7 +20,10 @@ metadata:
 5. Ask `Accept`, `Preserve`, or `Ignore`.
 6. `Accept` requires eligibility plus explicit local scope confirmation,
    authority acceptance, acceptance basis, and confirming identity.
-7. Run `adrp import` with the approved disposition inputs.
+7. Run `adrp import` with the approved disposition inputs. When the repository
+   has a meta-spine registry, pass `--registry <decision paths>` so standing
+   (registered authority, registered source, enumerated topics, lineage) is
+   checked; denied standing keeps the import at `needs_review`.
 8. Validate the new sidecar with `adrp validate-source`.
 9. Report snapshot and sidecar paths separately.
 

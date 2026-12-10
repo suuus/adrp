@@ -19,7 +19,9 @@ ADRP records more than the final choice. It preserves:
 - effective dates, review dates, expiry, and drift triggers;
 - implementation and evidence references;
 - `PROCEED`, `ALWAYS ASK`, and `NEVER` agent boundaries;
-- immutable human ratification bound to an exact context fingerprint.
+- immutable human ratification bound to an exact context fingerprint;
+- optional federated governance: altitude, issuing authority, topics, and a
+  traceable chain of legitimacy across many Intent sources.
 
 This repository contains the standard, schemas, deterministic CLI, agent,
 skills, examples, and conformance tests. It is intentionally independent from
@@ -179,7 +181,10 @@ Recognise -> Validate -> Assess -> Resolve -> Apply
 5. filters by exact normalised scope;
 6. selects the highest active version of each logical decision;
 7. applies supersession, invalidation, and dependencies;
-8. returns active records, exclusions, warnings, and errors.
+8. applies federated law to governed records: standing and traceability,
+   silencing, precedent, enumerated supremacy, then per-topic control;
+9. returns active records, exclusions, warnings, errors, and a `governance`
+   summary naming the controlling record and rule per topic.
 
 `adrp autonomy` evaluates a proposed action against that resolved set. The most
 restrictive matching boundary wins:
@@ -188,14 +193,19 @@ restrictive matching boundary wins:
 NEVER > ALWAYS ASK > PROCEED
 ```
 
-An unmatched action is `UNRESOLVED`; the CLI does not invent permission.
+An unmatched action is `UNRESOLVED`; the CLI does not invent permission. A
+permission that rests only on a record with an unresolved conflict of laws
+escalates to `ALWAYS_ASK`.
 
 ## Documentation
 
 - [Recording Intent with Ape Decision Records](docs/RECORDING_INTENT.md) -
   practical human and agent guide.
 - [Ape Decision Record Profile 1.0](docs/STANDARD.md) - normative profile.
+- [Federated Intent](docs/FEDERATION.md) - many authorities, one rule of law:
+  meta-spine registry, standing, enumerated supremacy, silencing, precedent.
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
+- [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).
 - [Agent integration](docs/AGENT_INTEGRATION.md) - how agents and skills use the
   deterministic CLI.
 - [ISEE integration with AERP](docs/ISEE_INTEGRATION.md) - connect ratified

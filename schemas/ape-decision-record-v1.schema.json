@@ -210,6 +210,84 @@
       }
     },
     "gaps": {"type": "array", "items": {"type": "string"}},
+    "governance": {
+      "description": "Optional federated-Intent block: the record's place in the hierarchy of law, its issuing authority, governed topics, and the chain it derives legitimacy from.",
+      "type": "object",
+      "required": ["kind", "altitude", "authority_domain", "topics", "derives_from"],
+      "properties": {
+        "kind": {"enum": ["constitution", "statute", "imported-statute", "precedent", "silencing", "ordering", "meta-spine"]},
+        "altitude": {"$ref": "#/$defs/altitude"},
+        "authority_domain": {"type": "string", "minLength": 1},
+        "topics": {"$ref": "#/$defs/text_set"},
+        "derives_from": {"$ref": "#/$defs/text_set"},
+        "force": {"enum": ["de_jure", "de_facto"]},
+        "registry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enumerated_topic_mode", "authorities", "court_domain"],
+          "properties": {
+            "enumerated_topic_mode": {
+              "description": "exclusive voids records on a topic enumerated to another authority; floor keeps them but strips their proceed statements.",
+              "enum": ["exclusive", "floor"]
+            },
+            "court_domain": {"type": ["string", "null"]},
+            "authorities": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["domain", "altitude", "topics", "sources"],
+                "properties": {
+                  "domain": {"type": "string", "minLength": 1},
+                  "altitude": {"$ref": "#/$defs/altitude"},
+                  "topics": {"$ref": "#/$defs/text_set"},
+                  "sources": {"$ref": "#/$defs/text_set"}
+                }
+              }
+            }
+          }
+        },
+        "suspension": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["targets", "scope", "reason"],
+          "properties": {
+            "targets": {"$ref": "#/$defs/text_set", "minItems": 1},
+            "scope": {"$ref": "#/$defs/text_set"},
+            "reason": {"type": "string", "minLength": 1}
+          }
+        },
+        "priority": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["topic", "scope", "order"],
+          "properties": {
+            "topic": {"type": "string", "minLength": 1},
+            "scope": {"$ref": "#/$defs/text_set"},
+            "order": {"$ref": "#/$defs/text_set", "minItems": 2}
+          }
+        },
+        "ruling": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["topic", "controlling", "suspended", "challenge_refs"],
+          "properties": {
+            "topic": {"type": "string", "minLength": 1},
+            "controlling": {"type": ["string", "null"]},
+            "suspended": {"$ref": "#/$defs/text_set"},
+            "challenge_refs": {"$ref": "#/$defs/text_set", "minItems": 1}
+          }
+        }
+      },
+      "oneOf": [
+        {"properties": {"kind": {"enum": ["constitution", "statute"]}}, "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from"]}},
+        {"properties": {"kind": {"const": "imported-statute"}, "altitude": {"const": "external"}}, "required": ["force"], "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from", "force"]}},
+        {"properties": {"kind": {"const": "meta-spine"}}, "required": ["registry"], "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from", "registry"]}},
+        {"properties": {"kind": {"const": "silencing"}}, "required": ["suspension"], "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from", "suspension"]}},
+        {"properties": {"kind": {"const": "ordering"}}, "required": ["priority"], "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from", "priority"]}},
+        {"properties": {"kind": {"const": "precedent"}}, "required": ["ruling"], "propertyNames": {"enum": ["kind", "altitude", "authority_domain", "topics", "derives_from", "ruling"]}}
+      ]
+    },
     "ratification": {
       "oneOf": [
         {"type": "null"},
@@ -236,7 +314,8 @@
             "record_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
             "context_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
             "accepted_warnings": {"type": "array", "items": {"type": "string"}},
-            "signature_ref": {"type": ["string", "null"]}
+            "signature_ref": {"type": ["string", "null"]},
+            "ratifier_domain": {"type": "string", "minLength": 1}
           }
         }
       ]
@@ -263,6 +342,8 @@
     }
   ],
   "$defs": {
+    "altitude": {"enum": ["external", "organisation", "domain", "cell", "agent"]},
+    "text_set": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
     "tradeoff": {
       "type": "object",
       "additionalProperties": false,

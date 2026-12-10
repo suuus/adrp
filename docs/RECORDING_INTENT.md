@@ -489,6 +489,16 @@ with:
 - accepted warnings;
 - optional external signature reference.
 
+### 5.11 Governance (optional)
+
+When Intent comes from several authorities, such as business, security, legal or
+a regulator, add a `governance` block. It states the record's kind, altitude,
+issuing authority, governed topics and the records it derives from. A registry
+record (the meta-spine) lists who may legislate on which topic and where they
+publish. ADRP then decides deterministically which record controls. Governed
+records need a ratifier from another domain and an expiry date. See
+[Federated Intent](FEDERATION.md).
+
 ---
 
 ## 6. Human authoring workflow

@@ -60,7 +60,17 @@
     "acceptance_basis": {"type": ["string", "null"]},
     "accepted_by": {"type": ["string", "null"]},
     "scope_confirmed": {"type": "boolean"},
-    "authority_accepted": {"type": "boolean"}
+    "authority_accepted": {"type": "boolean"},
+    "standing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry", "standing", "reasons"],
+      "properties": {
+        "registry": {"type": "string", "minLength": 1},
+        "standing": {"enum": ["granted", "denied"]},
+        "reasons": {"type": "array", "items": {"type": "string"}}
+      }
+    }
   },
   "allOf": [
     {

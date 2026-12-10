@@ -16,7 +16,9 @@ metadata:
 1. Resolve the `adrp` CLI.
 2. Obtain exact scope values; do not broaden or paraphrase them.
 3. Run `adrp resolve <paths> --scope "<scope>"`.
-4. Inspect `active`, `excluded`, `warnings`, `errors`, and `summary`.
+4. Inspect `active`, `excluded`, `warnings`, `errors`, `governance`, and
+   `summary`. Report void, untraceable, silenced, and suspended exclusions, and
+   the controlling record and rule for each governed topic.
 5. If the user proposes an action, run:
    `adrp autonomy <paths> --scope "<scope>" --action "<action>"`.
 6. Apply outcomes:
@@ -24,6 +26,8 @@ metadata:
    - `ALWAYS_ASK`: obtain specific approval immediately before action;
    - `PROCEED`: proceed only within the resolved scope;
    - `UNRESOLVED`: ask for clarification or a decision.
+   An `ALWAYS_ASK` caused by `escalated_topics` means an unresolved conflict of
+   laws; route it to an ordering record or precedent rather than choosing.
 7. Retain decision ID, record ID, version, fingerprint, scope, and outcome in the
    plan or trace.
 

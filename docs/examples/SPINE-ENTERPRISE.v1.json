@@ -1,0 +1,243 @@
+{
+  "schema_version": "ape-decision-record/v1",
+  "decision_id": "SPINE-ENTERPRISE",
+  "record_id": "6f7a2c1e-3b8d-4e2a-9c51-0d4b7e9a1f20",
+  "record_version": 1,
+  "status": "draft",
+  "title": "Enterprise meta-spine for federated Intent",
+  "decision_statement": "Security, business and legal each own an enumerated set of topics; records from other domains on those topics are void.",
+  "context": {
+    "problem": "Intent is published by several authorities in different places, and agents need one deterministic rule for which record binds.",
+    "scope": [
+      "*"
+    ],
+    "stakeholders": [
+      "board",
+      "security",
+      "business",
+      "legal",
+      "platform engineering"
+    ],
+    "concerns": [
+      "authority",
+      "conflict of laws",
+      "traceability"
+    ]
+  },
+  "drivers": [
+    {
+      "name": "Enumerated supremacy",
+      "category": "compliance",
+      "criterion": "Each governed topic has exactly one supreme authority.",
+      "source_refs": [
+        "src-governance-charter"
+      ]
+    }
+  ],
+  "alternatives": [
+    {
+      "id": "exclusive",
+      "title": "Exclusive enumeration",
+      "description": "Records outside the owning domain are void on enumerated topics.",
+      "benefits": [
+        "No conflict on owned topics"
+      ],
+      "drawbacks": [
+        "Domains must route concerns through the owner"
+      ],
+      "rejection_reason": null
+    },
+    {
+      "id": "floor",
+      "title": "Floor enumeration",
+      "description": "Other domains may tighten owned topics but never grant permission.",
+      "benefits": [
+        "Domains can add safeguards"
+      ],
+      "drawbacks": [
+        "More records to reconcile"
+      ],
+      "rejection_reason": "The board prefers a single voice per topic for the first year."
+    }
+  ],
+  "selected_alternative": "exclusive",
+  "rationale": "A single supreme authority per topic keeps agent behaviour predictable and auditable.",
+  "tradeoffs": {
+    "security": {
+      "impact": "positive",
+      "summary": "Security alone legislates identity and secrets.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    },
+    "cost": {
+      "impact": "mixed",
+      "summary": "Review consumes time but reduces incident cost.",
+      "evidence_refs": [],
+      "accepted_risks": [
+        "Additional review cost"
+      ]
+    },
+    "compliance": {
+      "impact": "positive",
+      "summary": "Legal alone legislates data residency and retention.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    },
+    "operations": {
+      "impact": "mixed",
+      "summary": "Adds a gate to the delivery path.",
+      "evidence_refs": [],
+      "accepted_risks": [
+        "Longer lead time"
+      ]
+    }
+  },
+  "authority": {
+    "authority_status": "authoritative",
+    "decision_owner": "Board",
+    "deciders": [
+      "Board"
+    ],
+    "approvers": [],
+    "delegation_ref": null
+  },
+  "provenance": {
+    "sources": [
+      {
+        "id": "src-governance-charter",
+        "uri": "https://contoso.sharepoint.com/sites/board/Charter.docx",
+        "title": "Governance charter",
+        "authority_status": "authoritative",
+        "digest": null
+      }
+    ],
+    "activities": [
+      {
+        "id": "extract-1",
+        "type": "extraction",
+        "timestamp": "2026-10-01T08:00:00Z",
+        "used": [
+          "src-governance-charter"
+        ],
+        "associated_agents": [
+          "ape-context"
+        ]
+      }
+    ],
+    "agents": [
+      {
+        "id": "ape-context",
+        "type": "software-agent",
+        "name": "Ape Context",
+        "role": "draft generator",
+        "acted_on_behalf_of": null
+      }
+    ]
+  },
+  "lifecycle": {
+    "created_at": "2026-10-01T08:00:00Z",
+    "effective_at": null,
+    "review_by": "2027-07-01T00:00:00Z",
+    "expires_at": "2027-10-01T00:00:00Z",
+    "review_triggers": [
+      "a domain is added or removed",
+      "a topic changes owner"
+    ]
+  },
+  "consequences": {
+    "positive": [
+      "Conflicts on owned topics cannot arise"
+    ],
+    "negative": [
+      "Cross-domain concerns need an ordering record or the owner"
+    ],
+    "risks": [
+      "Unenumerated topics still need ordering or precedent"
+    ],
+    "actions": [
+      "Publish this registry with every decision set"
+    ]
+  },
+  "implementation": {
+    "policy_refs": [],
+    "artifact_refs": [
+      ".github/decisions"
+    ],
+    "evidence_refs": []
+  },
+  "execution_contract": {
+    "disposition": "no_additional_controls",
+    "controls": [],
+    "basis": "The registry is enforced by adrp resolve; it needs no additional gate."
+  },
+  "relationships": {
+    "revises": null,
+    "supersedes": null,
+    "invalidates": null,
+    "implements": [],
+    "depends_on": []
+  },
+  "autonomy": {
+    "proceed": [],
+    "always_ask": [],
+    "never": []
+  },
+  "gaps": [],
+  "ratification": null,
+  "governance": {
+    "kind": "meta-spine",
+    "altitude": "organisation",
+    "authority_domain": "board",
+    "topics": [],
+    "derives_from": [],
+    "registry": {
+      "enumerated_topic_mode": "exclusive",
+      "court_domain": "governance-court",
+      "authorities": [
+        {
+          "domain": "board",
+          "altitude": "organisation",
+          "topics": [
+            "agent autonomy"
+          ],
+          "sources": [
+            "https://contoso.sharepoint.com/sites/board/Decisions/"
+          ]
+        },
+        {
+          "domain": "security",
+          "altitude": "domain",
+          "topics": [
+            "identity",
+            "secrets"
+          ],
+          "sources": [
+            "https://contoso.sharepoint.com/sites/security/Decisions/"
+          ]
+        },
+        {
+          "domain": "business",
+          "altitude": "domain",
+          "topics": [
+            "pricing",
+            "customer communication"
+          ],
+          "sources": [
+            "https://contoso.sharepoint.com/sites/business/Decisions/"
+          ]
+        },
+        {
+          "domain": "legal",
+          "altitude": "domain",
+          "topics": [
+            "data residency",
+            "retention"
+          ],
+          "sources": [
+            "https://contoso.sharepoint.com/sites/legal/Decisions/"
+          ]
+        }
+      ]
+    }
+  }
+}

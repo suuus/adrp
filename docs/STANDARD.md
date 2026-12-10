@@ -274,6 +274,39 @@ validated record version rather than an in-place edit.
 A digest proves content integrity, not identity, authority, informed consent, or
 specialist legal/security/compliance certification.
 
+### Ratifying governed records
+
+A record with a `governance` block additionally requires a ratifier from a domain
+other than its `authority_domain` (stored as `ratification.ratifier_domain`), a
+confirming identity that is neither a decider nor the decision owner, and a set
+`lifecycle.expires_at`. See [Federated Intent](FEDERATION.md#6-separation-of-powers-at-ratification).
+
+## Federated Intent
+
+A record may carry an optional `governance` block that places it in a hierarchy
+of law: `kind` (`constitution`, `statute`, `imported-statute`, `meta-spine`,
+`silencing`, `ordering`, or `precedent`), `altitude` (`external`,
+`organisation`, `domain`, `cell`, or `agent`), the issuing `authority_domain`,
+governed `topics`, and the `derives_from` chain that gives it legitimacy.
+
+Normative rules:
+
+- At most one `meta-spine` registry is active per scope; it enumerates
+  authorities, their topics and source prefixes, an optional court domain, and
+  the enterprise's `enumerated_topic_mode` (`exclusive` or `floor`).
+- Non-root governed records without an active, equal-or-higher-altitude ancestor,
+  or from an unregistered authority, are excluded.
+- In `exclusive` mode a record on another authority's enumerated topic is void; in
+  `floor` mode its `proceed` statements are removed.
+- Silencing is scoped and must expire; precedent must cite a challenge and have
+  jurisdiction.
+- Topic control is decided by precedent, ordering, enumerated supremacy, lex
+  specialis, lex superior, then lex posterior; anything else is `unresolved` and
+  cannot yield `PROCEED`.
+- Records without a `governance` block are unaffected.
+
+[Federated Intent](FEDERATION.md) is the full specification and guide.
+
 ## Drift and renewal
 
 A decision becomes stale or review-required when:
@@ -326,3 +359,6 @@ The core record links to specialized artifacts instead of duplicating them:
 - Agent generation, human review, and organisational approval remain separate
   provenance roles.
 - Missing or failing deterministic validation blocks ratification and commit.
+- Governed Intent is legitimate only through a traceable chain to a registered
+  authority; no authority ratifies its own law, and governed law expires unless
+  renewed.
