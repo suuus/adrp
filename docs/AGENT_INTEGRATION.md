@@ -75,12 +75,14 @@ An authoring agent should:
 2. separate goals, facts, constraints, guidance, and choices;
 3. recognise existing `ape-decision-record/v1` documents before extraction;
 4. create a candidate only for an explicit or strongly evidenced choice;
-5. expose alternatives, authority, trade-offs, autonomy, lifecycle, and gaps;
-6. ask the human to choose `Draft`, `Revise`, or `Skip`;
-7. create a draft with `ratification: null`;
-8. run `adrp validate`;
-9. run `adrp fingerprint`;
-10. report the draft as inactive.
+5. propose a typed execution contract using known ASRP gate/Evidence IDs, or
+   mark it unresolved; the proposal is advisory and does not certify compliance;
+6. expose alternatives, authority, trade-offs, autonomy, lifecycle, and gaps;
+7. ask the human to choose `Draft`, `Revise`, or `Skip`;
+8. create a draft with `ratification: null`;
+9. run `adrp validate`;
+10. run `adrp fingerprint`;
+11. report the draft and proposed contract as inactive.
 
 The agent must not invent an owner, approver, source standing, review date,
 accepted risk, or evidence reference.
@@ -192,6 +194,7 @@ here.
 Ratification is always a human decision. Before offering approval, show:
 
 - exact decision statement and scope;
+- execution-contract disposition, exact control IDs, expected results, and basis;
 - alternatives and rationale;
 - authority and provenance;
 - all four trade-off domains;
@@ -201,7 +204,8 @@ Ratification is always a human decision. Before offering approval, show:
 - gaps and warnings;
 - the exact context fingerprint being approved.
 
-Only explicit `Approve` permits `adrp ratify`. `Revise`, `Stop`, silence, or tool
+Only explicit `Approve` permits `adrp ratify --confirm-execution-contract`.
+Unresolved contracts cannot be ratified. `Revise`, `Stop`, silence, or tool
 failure produce no immutable version.
 
 ## Drift workflow

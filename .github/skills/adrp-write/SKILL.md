@@ -24,12 +24,19 @@ literal source locations. Classify source authority separately from location.
 4. Create a candidate only for an explicit or strongly evidenced choice.
 5. Present statement, scope, standing, alternatives, rationale, four-domain
    trade-offs, consequences, autonomy, lifecycle, relationships, and gaps.
+   Propose an `execution_contract` with `mapped_controls` only when existing
+   ASRP gate and Evidence IDs are known; otherwise use `unresolved`. A
+   deliberate `no_additional_controls` disposition needs a concise basis.
+   Never invent controls or claim that a mapping proves legal or regulatory
+   compliance. The contract is a proposal until a human confirms it at
+   ratification.
 6. Ask `Draft`, `Revise`, or `Skip`.
 7. On `Draft`, write canonical JSON under a user-approved path with status
    `draft` and `ratification:null`.
 8. Use `unknown`, `null`, empty arrays, or `gaps` for missing information.
 9. Run `adrp validate --target <draft>` and `adrp fingerprint --target <draft>`.
-10. Report the path, identity, fingerprint, and that the draft is inactive.
+10. Report the proposed contract, path, identity, fingerprint, and that the
+    draft is inactive.
 
 Never invent authority, people, dates, evidence, policy, or alternatives.
 Validation failure leaves no success claim. Do not ratify, commit, or push.

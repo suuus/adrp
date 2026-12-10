@@ -131,7 +131,8 @@ adrp ratify \
   --output decisions/ADR-0001/v001.json \
   --confirmed-by "current user" \
   --approval-meaning "Approved for the recorded scope." \
-  --context-fingerprint "sha256:<digest>"
+  --context-fingerprint "sha256:<digest>" \
+  --confirm-execution-contract
 
 adrp import \
   --target external.json \
@@ -155,6 +156,11 @@ adrp graph .github/decisions
 Commands intended for agents emit stable JSON contracts. Validation and
 immutable-write failures return non-zero exit codes and never produce
 success-shaped fallback output.
+
+Only pass `--confirm-execution-contract` after a human has reviewed and
+explicitly approved the exact mapping or the rationale for no additional
+controls. Ordinary execution within existing approvals does not require
+ratifying a new decision.
 
 ## Resolution model
 

@@ -183,6 +183,18 @@
       "evidence/deployment-approval"
     ]
   },
+  "execution_contract": {
+    "disposition": "mapped_controls",
+    "controls": [
+      {
+        "gate_id": "security-gate",
+        "evidence_requirement_id": "SECURITY-GATE-RESULT",
+        "required_result": "passed",
+        "blocking": true
+      }
+    ],
+    "basis": "Production policy requires a passing, blocking security review before deployment."
+  },
   "relationships": {
     "revises": null,
     "supersedes": null,

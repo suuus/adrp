@@ -96,8 +96,10 @@ Create a draft containing:
 - security, cost, compliance, and operational trade-offs;
 - autonomy effects;
 - lifecycle and drift triggers;
-- implementation references;
-- expected evidence references.
+- a proposed `execution_contract` mapping obligations to existing ASRP gate
+  and Evidence requirement IDs, with a basis; unresolved proposals cannot be
+  ratified;
+- expected evidence semantics.
 
 Validate and ratify it:
 
@@ -109,7 +111,8 @@ adrp ratify \
   --output .github/decisions/ADR-SECURITY-GATE/v001.json \
   --confirmed-by "current user" \
   --approval-meaning "Approved for production deployments." \
-  --context-fingerprint "sha256:<approved-context-digest>"
+  --context-fingerprint "sha256:<approved-context-digest>" \
+  --confirm-execution-contract
 ```
 
 ### 2. Intent selection: resolve exact active records
@@ -138,24 +141,25 @@ Structure artifacts may include:
 - agent definitions and skills;
 - workflow gates and approval environments.
 
-Reference these from ADRP `implementation` fields. Structure artifacts should
-also retain the relevant ADRP fingerprints in generated metadata, plans, pull
-requests, or manifests.
+ADRP's ratified execution contract names the applicable gate and Evidence IDs;
+ASRP remains authoritative for their definitions and topology. Structure
+artifacts should also retain the relevant ADRP fingerprints in generated
+metadata, plans, pull requests, or manifests.
 
-Canonical Structure can be recorded and compiled with
-[ASRP](https://github.com/suuus/asrp):
+For routine work, use the canonical record sets with ISEE preflight; it binds
+active scoped Intent without adding a Structure pin for each decision:
 
 ```bash
-asrp bind-intent \
-  .github/structures/drafts/STR-PRODUCTION-DEPLOYMENT.json \
-  .github/decisions/ADR-SECURITY-GATE/v001.json \
-  --output .github/structures/STR-PRODUCTION-DEPLOYMENT/v001.json
-
-asrp compile .github/structures \
+isee preflight \
   --scope "production deployments" \
   --entry-point production-deployment \
-  --output .github/isee/execution-manifest.json
+  --action "Deploy the requested release" \
+  --summary
 ```
+
+Use [ASRP](https://github.com/suuus/asrp) `bind-intent` only when Structure
+deliberately depends on an exact decision version. The contract's mapping is
+not a second approval or a certification of policy compliance.
 
 ### 4. Execution: consume the resolved Intent
 

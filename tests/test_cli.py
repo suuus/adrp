@@ -134,6 +134,18 @@ def draft_record() -> dict:
             "artifact_refs": [".github/copilot-instructions.md"],
             "evidence_refs": [],
         },
+        "execution_contract": {
+            "disposition": "mapped_controls",
+            "controls": [
+                {
+                    "gate_id": "security-gate",
+                    "evidence_requirement_id": "SECURITY-GATE-RESULT",
+                    "required_result": "passed",
+                    "blocking": True,
+                }
+            ],
+            "basis": "The production security policy requires a blocking security review.",
+        },
         "relationships": {
             "revises": None,
             "supersedes": None,
@@ -190,6 +202,7 @@ class DecisionRecordsTest(unittest.TestCase):
             "Approved at source.",
             "--context-fingerprint",
             "sha256:" + "c" * 64,
+            "--confirm-execution-contract",
             "--timestamp",
             "2026-09-01T08:00:00Z",
         )
@@ -225,12 +238,17 @@ class DecisionRecordsTest(unittest.TestCase):
                 "Approves this decision for the recorded scope.",
                 "--context-fingerprint",
                 "sha256:" + "a" * 64,
+                "--confirm-execution-contract",
                 "--accepted-warning",
                 "Named approver identity remains a gap.",
                 "--timestamp",
                 "2026-10-01T08:30:00Z",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(result.stdout)["execution_contract"]["disposition"],
+                "mapped_controls",
+            )
             stored = json.loads(ratified.read_text(encoding="utf-8"))
             self.assertEqual(stored["status"], "ratified")
             self.assertEqual(
@@ -254,6 +272,7 @@ class DecisionRecordsTest(unittest.TestCase):
             text = rendered.read_text(encoding="utf-8")
             self.assertIn("# ADR-0001:", text)
             self.assertIn("## Ratification", text)
+            self.assertIn("## Execution Contract", text)
             self.assertIn("Blocking security gate", text)
 
             render_overwrite = self.run_cli(
@@ -278,6 +297,7 @@ class DecisionRecordsTest(unittest.TestCase):
                 "Duplicate",
                 "--context-fingerprint",
                 "sha256:" + "a" * 64,
+                "--confirm-execution-contract",
             )
             self.assertEqual(overwrite.returncode, 2)
             self.assertIn("refusing to overwrite", overwrite.stderr)
@@ -321,6 +341,7 @@ class DecisionRecordsTest(unittest.TestCase):
                 "Approved",
                 "--context-fingerprint",
                 "sha256:" + "b" * 64,
+                "--confirm-execution-contract",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             record = json.loads(ratified.read_text(encoding="utf-8"))
@@ -331,6 +352,40 @@ class DecisionRecordsTest(unittest.TestCase):
             )
             self.assertEqual(checked.returncode, 2)
             self.assertIn("fingerprint does not match", checked.stderr)
+
+    def test_ratification_requires_contract_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.json"
+            draft.write_text(json.dumps(draft_record()), encoding="utf-8")
+            result = self.run_cli(
+                "ratify",
+                "--target", str(draft),
+                "--output", str(root / "ratified.json"),
+                "--confirmed-by", "current user",
+                "--approval-meaning", "Approved",
+                "--context-fingerprint", "sha256:" + "d" * 64,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--confirm-execution-contract", result.stderr)
+
+    def test_unresolved_execution_contract_cannot_be_ratified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.json"
+            record = draft_record()
+            record["execution_contract"] = {
+                "disposition": "unresolved", "controls": [], "basis": "Structure mapping is pending."
+            }
+            draft.write_text(json.dumps(record), encoding="utf-8")
+            result = self.run_cli(
+                "ratify", "--target", str(draft), "--output", str(root / "ratified.json"),
+                "--confirmed-by", "current user", "--approval-meaning", "Approved",
+                "--context-fingerprint", "sha256:" + "e" * 64,
+                "--confirm-execution-contract",
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("cannot ratify an unresolved execution_contract", result.stderr)
 
     def test_assesses_lifecycle_and_authority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

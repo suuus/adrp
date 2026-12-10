@@ -21,7 +21,8 @@ metadata:
    - scope and authority;
    - alternatives and rationale;
    - security, cost, compliance, and operational trade-offs;
-   - consequences, accepted risks, and implementation references;
+   - consequences, accepted risks, and the execution contract's gate/Evidence
+     obligations and basis;
    - relationships and dependencies;
    - `PROCEED`, `ALWAYS ASK`, and `NEVER`;
    - provenance, gaps, and import disposition.

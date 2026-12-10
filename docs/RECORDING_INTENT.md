@@ -1108,7 +1108,9 @@ adrp assess \
 ### Ratify a reviewed draft
 
 Normally `context-ratify` performs this after a passing CAFE(S) review and
-explicit human approval:
+explicit human approval of the exact execution contract. Reuse existing
+gate/Evidence obligations where they fit; record why no additional controls
+are needed when applicable. Unresolved contracts stay in draft:
 
 ```bash
 adrp ratify \
@@ -1117,7 +1119,8 @@ adrp ratify \
   --confirmed-by "current user" \
   --authority-role "platform owner" \
   --approval-meaning "Approved for the recorded scope." \
-  --context-fingerprint "sha256:<enterprise-context-digest>"
+  --context-fingerprint "sha256:<enterprise-context-digest>" \
+  --confirm-execution-contract
 ```
 
 ### Validate a ratified version and detect tampering

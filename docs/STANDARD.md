@@ -102,6 +102,22 @@ Each record contains:
 Missing owners, authority, alternatives, dates, evidence, or policy are recorded
 as gaps. They must never be invented.
 
+### Execution contract
+
+New ratifications require an `execution_contract` with a rationale in
+`basis` and one of these dispositions:
+
+| Disposition | Controls | Ratifiable |
+|---|---|---|
+| `mapped_controls` | One or more reusable gate/Evidence requirement pairs, each with its exact required result and blocking flag | Yes |
+| `no_additional_controls` | Empty; explain why no additional controls are needed | Yes |
+| `unresolved` | Empty; record what remains unsettled | No |
+
+The contract is part of the record fingerprint. Legacy records without a
+contract remain readable and verifiable; governed ISEE execution requires a
+current ratified contract and cannot waive missing control coverage by approval.
+The mapping does not prove that controls exhaustively enforce the decision.
+
 ## Provenance
 
 The profile uses a constrained W3C PROV mapping:
@@ -165,14 +181,17 @@ adrp fingerprint --target <record.json>
 adrp ratify \
   --target <draft.json> --output <vNNN.json> \
   --confirmed-by "<identity>" --approval-meaning "<meaning>" \
-  --context-fingerprint "sha256:<digest>"
+  --context-fingerprint "sha256:<digest>" \
+  --confirm-execution-contract
 adrp render \
   --target <vNNN.json> --output <vNNN.md>
 ```
 
-`ratify` and the default `render` mode use exclusive creation and refuse to
-overwrite an existing immutable artifact. `validate --require-ratified` verifies
-the stored fingerprint after creation or before commit.
+Pass `--confirm-execution-contract` only after explicit human approval of the
+displayed contract. `ratify` and the default `render` mode use exclusive
+creation and refuse to overwrite an existing immutable artifact.
+`validate --require-ratified` verifies the stored fingerprint after creation
+or before commit.
 
 ## Import and local adoption
 

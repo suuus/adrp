@@ -163,6 +163,30 @@
         "evidence_refs": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
       }
     },
+    "execution_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["disposition", "controls", "basis"],
+      "properties": {
+        "disposition": {"enum": ["unresolved", "no_additional_controls", "mapped_controls"]},
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["gate_id", "evidence_requirement_id", "required_result", "blocking"],
+            "properties": {
+              "gate_id": {"type": "string", "minLength": 1},
+              "evidence_requirement_id": {"type": "string", "minLength": 1},
+              "required_result": {"enum": ["observed", "passed", "failed", "warning", "inconclusive", "error", "succeeded", "not-applicable"]},
+              "blocking": {"type": "boolean"}
+            }
+          },
+          "uniqueItems": true
+        },
+        "basis": {"type": "string", "minLength": 1}
+      }
+    },
     "relationships": {
       "type": "object",
       "additionalProperties": false,

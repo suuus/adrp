@@ -4,6 +4,8 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+- Add human-confirmed, fingerprinted execution contracts to ADRP Intent.
+- Require a confirmed, resolved contract before ratification.
 - Position ADRP as the durable Intent record layer of the ISEE Framework.
 - Document the fingerprint-preserving handoff from ADRP Intent to AERP Evidence.
 - Add an end-to-end ADRP and AERP setup guide.

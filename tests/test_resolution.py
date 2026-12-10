@@ -56,6 +56,7 @@ class ResolutionTest(unittest.TestCase):
             "Approved for test scope.",
             "--context-fingerprint",
             "sha256:" + "a" * 64,
+            "--confirm-execution-contract",
             "--timestamp",
             "2026-10-01T08:00:00Z",
         )

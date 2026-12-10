@@ -19,14 +19,17 @@ Resolve the CLI and validate the draft. Present:
 - authority and provenance;
 - security, cost, compliance, and operational trade-offs;
 - consequences, risks, implementation, and evidence;
+- the exact execution contract: disposition, basis, and any mapped gate IDs,
+  Evidence requirement IDs, required results, and blocking flags;
 - relationships and dependencies;
 - autonomy boundaries;
 - lifecycle, gaps, and warnings;
 - exact context fingerprint and approval meaning.
 
-Ask `Approve`, `Revise`, or `Stop`.
+If the contract is missing or unresolved, return it for revision. Otherwise
+ask `Approve`, `Revise`, or `Stop` for the displayed draft and contract.
 
-- **Approve:** run `adrp ratify` to a new `vNNN.json`, run
+- **Approve:** run `adrp ratify --confirm-execution-contract` to a new `vNNN.json`, run
   `adrp validate --require-ratified`, then `adrp render` to a new Markdown view.
 - **Revise:** change only the mutable draft, then repeat validation and review.
 - **Stop:** write no ratified artifact.

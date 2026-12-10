@@ -21,7 +21,7 @@ from typing import Any
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -35,6 +35,21 @@ STATUSES = {
     "superseded",
     "expired",
     "revoked",
+}
+EXECUTION_CONTRACT_DISPOSITIONS = {
+    "unresolved",
+    "no_additional_controls",
+    "mapped_controls",
+}
+EXECUTION_RESULTS = {
+    "observed",
+    "passed",
+    "failed",
+    "warning",
+    "inconclusive",
+    "error",
+    "succeeded",
+    "not-applicable",
 }
 AUTHORITY_STATUSES = {
     "authoritative",
@@ -62,6 +77,7 @@ TOP_LEVEL_KEYS = {
     "lifecycle",
     "consequences",
     "implementation",
+    "execution_contract",
     "relationships",
     "autonomy",
     "gaps",
@@ -220,8 +236,53 @@ def fingerprint(record: dict[str, Any]) -> str:
     return f"sha256:{hashlib.sha256(canonical_bytes(record)).hexdigest()}"
 
 
+def validate_execution_contract(value: Any) -> None:
+    contract = exact_keys(
+        value,
+        {"disposition", "controls", "basis"},
+        "execution_contract",
+    )
+    text(contract["disposition"], "execution_contract.disposition")
+    fail(
+        contract["disposition"] in EXECUTION_CONTRACT_DISPOSITIONS,
+        "execution_contract.disposition is invalid",
+    )
+    text(contract["basis"], "execution_contract.basis")
+    fail(isinstance(contract["controls"], list), "execution_contract.controls must be an array")
+    identities = []
+    for index, value in enumerate(contract["controls"]):
+        control = exact_keys(
+            value,
+            {"gate_id", "evidence_requirement_id", "required_result", "blocking"},
+            f"execution_contract.controls[{index}]",
+        )
+        text(control["gate_id"], f"execution_contract.controls[{index}].gate_id")
+        text(
+            control["evidence_requirement_id"],
+            f"execution_contract.controls[{index}].evidence_requirement_id",
+        )
+        text(control["required_result"], f"execution_contract.controls[{index}].required_result")
+        fail(
+            control["required_result"] in EXECUTION_RESULTS,
+            f"execution_contract.controls[{index}].required_result is invalid",
+        )
+        fail(isinstance(control["blocking"], bool), f"execution_contract.controls[{index}].blocking must be boolean")
+        identities.append((control["gate_id"], control["evidence_requirement_id"]))
+    fail(len(identities) == len(set(identities)), "execution_contract.controls must not contain duplicates")
+    if contract["disposition"] in {"unresolved", "no_additional_controls"}:
+        fail(not contract["controls"], f"{contract['disposition']} execution_contract must have no controls")
+    else:
+        fail(contract["controls"], "mapped_controls execution_contract must declare at least one control")
+
+
 def validate_record(record: dict[str, Any], *, require_ratified: bool = False) -> None:
-    exact_keys(record, TOP_LEVEL_KEYS, "record")
+    fail(isinstance(record, dict), "record must be an object")
+    legacy_keys = TOP_LEVEL_KEYS - {"execution_contract"}
+    if "execution_contract" in record:
+        exact_keys(record, TOP_LEVEL_KEYS, "record")
+        validate_execution_contract(record["execution_contract"])
+    else:
+        exact_keys(record, legacy_keys, "record")
     fail(record["schema_version"] == SCHEMA_VERSION, f"schema_version must be {SCHEMA_VERSION}")
     fail(isinstance(record["decision_id"], str) and DECISION_ID.fullmatch(record["decision_id"]) is not None, "decision_id is invalid")
     try:
@@ -974,9 +1035,30 @@ def render_markdown(record: dict[str, Any]) -> str:
             "### NEVER",
             render_list(record["autonomy"]["never"]),
             "",
-            "## Provenance",
+            "## Execution Contract",
         ]
     )
+    if "execution_contract" in record:
+        contract = record["execution_contract"]
+        lines.extend(
+            [
+                "",
+                f"- **Disposition:** `{contract['disposition']}`",
+                f"- **Basis:** {contract['basis']}",
+                "",
+                "### Mapped Controls",
+            ]
+        )
+        lines.extend(
+            [
+                f"- `{item['gate_id']}` / `{item['evidence_requirement_id']}`: "
+                f"requires `{item['required_result']}`; blocking=`{str(item['blocking']).lower()}`"
+                for item in contract["controls"]
+            ] or ["- None"]
+        )
+    else:
+        lines.extend(["", "Legacy record: no execution contract recorded."])
+    lines.extend(["", "## Provenance"])
     for source in record["provenance"]["sources"]:
         lines.append(f"- `{source['id']}` — {source['uri']} ({source['authority_status']})")
     lines.extend(["", "## Gaps", render_list(record["gaps"])])
@@ -1219,6 +1301,15 @@ def ratify_command(args: argparse.Namespace) -> int:
     validate_record(record)
     fail(record["status"] in {"draft", "under-review"}, "only draft or under-review records may be ratified")
     fail(record["ratification"] is None, "record is already ratified")
+    fail("execution_contract" in record, "ratification requires an execution_contract; classify control coverage first")
+    fail(
+        record["execution_contract"]["disposition"] != "unresolved",
+        "cannot ratify an unresolved execution_contract; map controls or confirm no additional controls",
+    )
+    fail(
+        args.confirm_execution_contract,
+        "pass --confirm-execution-contract after reviewing the execution contract",
+    )
     record["status"] = "ratified"
     record["ratification"] = None
     digest = fingerprint(record)
@@ -1235,7 +1326,11 @@ def ratify_command(args: argparse.Namespace) -> int:
     }
     validate_record(record, require_ratified=True)
     atomic_create(output, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
-    print(json.dumps({"output": str(output), "fingerprint": digest}))
+    print(json.dumps({
+        "output": str(output),
+        "fingerprint": digest,
+        "execution_contract": record["execution_contract"],
+    }))
     return 0
 
 
@@ -1557,6 +1652,11 @@ def parser() -> argparse.ArgumentParser:
     ratify.add_argument("--authority-role")
     ratify.add_argument("--approval-meaning", required=True)
     ratify.add_argument("--context-fingerprint", required=True)
+    ratify.add_argument(
+        "--confirm-execution-contract",
+        action="store_true",
+        help="confirm the displayed, fingerprinted Intent-to-control mapping",
+    )
     ratify.add_argument("--accepted-warning", action="append", default=[])
     ratify.add_argument("--signature-ref")
     ratify.add_argument("--timestamp")
