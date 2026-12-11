@@ -69,10 +69,17 @@ Register each authority's document library in the meta-spine:
 }
 ```
 
-Then pull:
+Then pull. The token needs SharePoint scopes, and the Azure CLI's Graph token
+does not have them: `az login` is enough for Entra identity checks, but
+`pull` and `publish` get `403 accessDenied`. Provide a delegated token with
+`Sites.Read.All` (`Sites.ReadWrite.All` and `Files.ReadWrite.All` to publish)
+in `ADRP_GRAPH_TOKEN`, for example from your own app registration or a
+device-code sign-in with the Microsoft Graph Command Line Tools app
+(`14d82eec-204b-4c2f-b7e8-296a70dab67e`). In Azure, use a managed identity
+granted `Sites.Selected` on the registered sites instead.
 
 ```bash
-az login   # or export ADRP_GRAPH_TOKEN
+export ADRP_GRAPH_TOKEN=…   # delegated token with Sites.Read.All
 adrp pull --registry .github/decisions --destination .github/decisions/imported --dry-run
 
 adrp pull --registry .github/decisions --destination .github/decisions/imported \
@@ -343,10 +350,18 @@ Point the clients at a fake endpoint:
 | Variable | Purpose |
 | --- | --- |
 | `ADRP_GRAPH_BASE` | Graph base URL (default `https://graph.microsoft.com/v1.0`); also for sovereign clouds. |
-| `ADRP_GRAPH_TOKEN`, `ADRP_KEYVAULT_TOKEN` | Bearer tokens; otherwise `az account get-access-token` is used. |
+| `ADRP_GRAPH_TOKEN`, `ADRP_KEYVAULT_TOKEN` | Bearer tokens; otherwise a managed identity, then `az account get-access-token`, is used. The Azure CLI's Graph token covers identity checks but not SharePoint files. |
 | `ADRP_KEYVAULT_INSECURE_HOSTS` | Comma-separated hosts allowed to use `http` key ids (tests only). |
 | `ADRP_DECISIONS` | Default decision paths for `serve` and `mcp`. |
 | `ADRP_SERVE_API_KEY` | API key required by `serve`. |
 
 `tests/test_platforms.py` runs pull, discovery, identity, signing, publishing
 and the service against an in-process fake of Graph and Key Vault.
+
+The same flows have also run against a real Microsoft 365 tenant (OneDrive
+folders as registered sources) and a real Key Vault key: publish, discover,
+pull with standing, conflict detection, Entra identity with a ratifier group,
+Key Vault signatures, tamper detection, `serve --pull-every`, and MCP over HTTP
+and stdio. Purview labelling reached Graph, but no label had been published in
+that tenant. When a label call fails after upload, `publish` reports the
+uploaded URL so the label can be applied by hand.

@@ -128,11 +128,32 @@ class SharePointClient:
     """Read and publish decision records in SharePoint document libraries through Graph."""
 
     def __init__(self, token: str | None = None) -> None:
+        self.token_from_az = not token and not os.environ.get(TOKEN_ENV[GRAPH_RESOURCE]) and not (
+            os.environ.get("IDENTITY_ENDPOINT") and os.environ.get("IDENTITY_HEADER")
+        )
         self.token = token or access_token(GRAPH_RESOURCE)
         self.base = graph_base()
 
+    def files_call(self, method: str, url: str, **kwargs: Any) -> tuple[bytes, dict[str, str]]:
+        """Calls on drives and shares; explain the Azure CLI's missing SharePoint scopes on 403."""
+        try:
+            return request(method, url, token=self.token, **kwargs)
+        except RemoteError as exc:
+            if self.token_from_az and " failed with 403" in str(exc):
+                raise RemoteError(
+                    f"{exc}\nThe Azure CLI's Microsoft Graph token has no Sites or Files scopes. Set ADRP_GRAPH_TOKEN "
+                    "to a delegated token with Sites.Read.All (Sites.ReadWrite.All to publish), or run with a managed "
+                    "identity granted Sites.Selected. See docs/PLATFORMS.md."
+                ) from exc
+            raise
+
+    def files_json(self, method: str, url: str, payload: Any | None = None) -> Any:
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        raw, _ = self.files_call(method, url, body=body, content_type="application/json" if body else None)
+        return json.loads(raw) if raw else {}
+
     def resolve(self, url: str) -> dict[str, Any]:
-        return request_json("GET", f"{self.base}/shares/{share_id(url.rstrip('/'))}/driveItem", token=self.token)
+        return self.files_json("GET", f"{self.base}/shares/{share_id(url.rstrip('/'))}/driveItem")
 
     def list_json(self, folder_url: str) -> list[RemoteFile]:
         folder = self.resolve(folder_url)
@@ -142,7 +163,7 @@ class SharePointClient:
         url = f"{self.base}/drives/{drive_id}/items/{folder['id']}/children?$top=200"
         files: list[RemoteFile] = []
         while url:
-            page = request_json("GET", url, token=self.token)
+            page = self.files_json("GET", url)
             for item in page.get("value", []):
                 if "file" in item and item.get("name", "").lower().endswith(".json"):
                     files.append(
@@ -162,11 +183,8 @@ class SharePointClient:
         if item.download_url:
             raw, _ = request("GET", item.download_url, accept_json=False)
             return raw
-        raw, _ = request(
-            "GET",
-            f"{self.base}/drives/{item.drive_id}/items/{item.item_id}/content",
-            token=self.token,
-            accept_json=False,
+        raw, _ = self.files_call(
+            "GET", f"{self.base}/drives/{item.drive_id}/items/{item.item_id}/content", accept_json=False
         )
         return raw
 
@@ -174,10 +192,9 @@ class SharePointClient:
         folder = self.resolve(folder_url)
         drive_id = folder["parentReference"]["driveId"]
         path = urllib.parse.quote(name)
-        raw, _ = request(
+        raw, _ = self.files_call(
             "PUT",
             f"{self.base}/drives/{drive_id}/items/{folder['id']}:/{path}:/content?@microsoft.graph.conflictBehavior=fail",
-            token=self.token,
             body=content,
             content_type="application/json",
         )
@@ -186,12 +203,7 @@ class SharePointClient:
         return item
 
     def apply_retention_label(self, drive_id: str, item_id: str, label: str) -> dict[str, Any]:
-        return request_json(
-            "PATCH",
-            f"{self.base}/drives/{drive_id}/items/{item_id}/retentionLabel",
-            token=self.token,
-            payload={"name": label},
-        )
+        return self.files_json("PATCH", f"{self.base}/drives/{drive_id}/items/{item_id}/retentionLabel", {"name": label})
 
     def me(self) -> dict[str, Any]:
         return request_json("GET", f"{self.base}/me?$select=id,userPrincipalName,displayName", token=self.token)

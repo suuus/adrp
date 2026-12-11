@@ -4,6 +4,15 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+### Fixed
+
+- `adrp serve` closes the connection after an early 400, 401 or 404, so an
+  unread request body is never parsed as the next request.
+- `adrp publish` names the uploaded URL when applying the retention label fails.
+- A `403` from SharePoint with an Azure CLI token explains that the CLI token
+  has no Sites or Files scopes; `docs/PLATFORMS.md` now says how to get one.
+  Found while testing against a real Microsoft 365 tenant.
+
 ## 0.4.0 - 2026-12-10
 
 ### Added

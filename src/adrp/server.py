@@ -186,14 +186,17 @@ def make_handler(
 
         def do_POST(self) -> None:
             if self.path.split("?")[0] not in {"/mcp", "/invocations"}:
+                self.close_connection = True  # the unread body must not become the next request
                 self.send(404, {"error": "not found"})
                 return
             if not self.authorised():
+                self.close_connection = True
                 self.send(401, {"error": "unauthorised"}, {"WWW-Authenticate": "Bearer"})
                 return
             try:
                 body = self.read_json()
             except ToolError as exc:
+                self.close_connection = True
                 self.send(400, {"error": str(exc)})
                 return
             if self.path.startswith("/mcp"):

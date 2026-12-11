@@ -182,8 +182,12 @@ class FakeAzure:
             def do_PATCH(self) -> None:
                 path = urllib.parse.unquote(self.path.split("?")[0])
                 item = path[len("/v1.0/drives/drive1/items/"):-len("/retentionLabel")]
-                fake.labels[fake.items[item]] = json.loads(self.body())["name"]
-                self.reply({"name": fake.labels[fake.items[item]]})
+                name = json.loads(self.body())["name"]
+                if name == "Missing label":
+                    self.reply({"error": {"code": "notSupported"}}, 400)
+                    return
+                fake.labels[fake.items[item]] = name
+                self.reply({"name": name})
 
         return Handler
 
@@ -403,6 +407,11 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(published["web_url"], f"{self.business}/BIZ-001.v001.json")
         self.assertEqual(self.azure.labels[published["web_url"]], "ISEE Decision Record")
         self.assertEqual(self.azure.files[published["web_url"]], (self.decisions / "BIZ-001.json").read_bytes())
+        mislabelled = self.run_cli("publish", "--target", str(self.decisions / "CONST-001.v001.json"), "--registry", str(self.decisions), "--label", "Missing label")
+        self.assertEqual(mislabelled.returncode, 2)
+        self.assertIn("uploaded http", mislabelled.stderr)
+        self.assertIn("could not apply retention label 'Missing label'", mislabelled.stderr)
+
         refused = self.run_cli("publish", "--target", str(self.decisions / "SEC-006.json"), "--registry", str(self.decisions))
         self.assertIn("ratification policy", refused.stderr)
 
@@ -449,6 +458,15 @@ class PlatformTest(unittest.TestCase):
                     return exc.code, json.loads(exc.read() or b"null")
 
         self.assertEqual(post("/invocations", {"operation": "tools"}, key=None)[0], 401)
+        # An unauthorised body must not be parsed as the next request on a kept-alive connection.
+        with socket.create_connection(("127.0.0.1", port)) as raw:
+            raw.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}GET /liveness HTTP/1.1\r\nHost: x\r\n\r\n")
+            raw.settimeout(5)
+            received = b""
+            while chunk := raw.recv(4096):
+                received += chunk
+        self.assertIn(b"401", received)
+        self.assertNotIn(b"400", received)
         status, decision = post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA"})
         self.assertEqual((status, decision["outcome"]), (200, "NEVER"))
         self.assertEqual(post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA", "as_of": "2020-01-01T00:00:00Z"})[0], 400)

@@ -2471,7 +2471,13 @@ def publish_command(args: argparse.Namespace) -> int:
         item = client.upload(folder, name, raw)
         result.update(web_url=item.get("webUrl"), etag=item.get("eTag"))
         if label:
-            client.apply_retention_label(item["parentReference"]["driveId"], item["id"], label)
+            try:
+                client.apply_retention_label(item["parentReference"]["driveId"], item["id"], label)
+            except graph.RemoteError as exc:
+                raise DecisionRecordError(
+                    f"uploaded {item.get('webUrl')} but could not apply retention label {label!r}: {exc}. "
+                    "Apply the label in SharePoint or fix the label name; the upload is immutable and was not removed."
+                ) from exc
             result["label_applied"] = True
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
