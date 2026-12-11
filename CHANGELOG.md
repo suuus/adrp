@@ -2,6 +2,17 @@
 
 All notable changes to ADRP will be documented here.
 
+## Unreleased
+
+### Added
+
+- `deploy/acs-sample`: a real Agent Control Specification host that takes its
+  policy from `adrp serve`, offline or against a deployed service, including an
+  approval resolver for ALWAYS ASK and a decision change picked up on the next
+  poll. Packages come from Microsoft's approved PyPI proxy by default.
+- `deploy/azure`: `ADRP_ACS_POLICIES` and a `policy-engines` folder for the
+  tool map.
+
 ## 0.4.3 - 2026-12-11
 
 ### Added

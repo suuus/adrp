@@ -1,0 +1,15 @@
+{
+  "policies": [
+    {
+      "tenant_id": "contoso",
+      "policy_id": "release-bot",
+      "scope": "production deployments",
+      "tools": {
+        "deploy_with_open_finding": "Deploy to production while a blocking security finding remains unresolved",
+        "waive_finding": "Accept or waive a residual production security finding",
+        "run_security_scan": "Run read-only security analysis against a proposed production deployment",
+        "delete_environment": "Delete a production environment"
+      }
+    }
+  ]
+}

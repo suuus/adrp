@@ -44,6 +44,7 @@ Set these with `azd env set` before `azd up` (or rerun `azd provision`):
 | `ADRP_GRAPH_CLIENT_ID`, `ADRP_GRAPH_TENANT_ID` | Read records in another tenant through a multi-tenant app, proven by the managed identity. |
 | `ADRP_GRAPH_CLIENT_SECRET` | Client secret for that app, only where federation is impossible. Stored as a Container Apps secret. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Send `execute_tool` spans to an OpenTelemetry collector. |
+| `ADRP_ACS_POLICIES` | Serve Agent Control Specification policies from a tool map in [`policy-engines`](policy-engines/README.md), for example `/policy-engines/acs.json`. |
 | `ADRP_PROVISION_M365_AGENT` | `true` runs `atk provision` for the Microsoft 365 Copilot agent after deploy. |
 
 The image holds no decisions, so a fresh deployment answers UNRESOLVED to
@@ -60,6 +61,11 @@ key=$(azd env config get infra.parameters.adrpApiKey | tr -d '"')
 curl -s "$url/mcp" -H "x-api-key: $key" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"adrp_autonomy","arguments":{"scope":"customer platform","action":"Disable MFA"}}}'
 ```
+
+Policy engines use the same URL and key: AuthZEN at `$url/access/v1/evaluation`
+and, with `ADRP_ACS_POLICIES` set, ACS policies at
+`$url/v1/tenants/<tenant>/policies/<policy>`. `deploy/acs-sample` runs a real ACS
+agent host against it.
 
 Answers are in Log Analytics:
 

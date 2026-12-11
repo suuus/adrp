@@ -53,6 +53,9 @@ param graphClientSecret string = ''
 @description('Optional. OpenTelemetry collector for execute_tool spans.')
 param otlpEndpoint string = ''
 
+@description('Path in the image of an Agent Control Specification tool map, such as /policy-engines/acs.json')
+param acsPolicies string = ''
+
 var tags = { 'azd-env-name': environmentName }
 
 resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
@@ -80,6 +83,7 @@ module resources 'resources.bicep' = {
     graphTenantId: graphTenantId
     graphClientSecret: graphClientSecret
     otlpEndpoint: otlpEndpoint
+    acsPolicies: acsPolicies
   }
 }
 

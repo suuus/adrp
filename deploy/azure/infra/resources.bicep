@@ -15,6 +15,7 @@ param graphTenantId string
 @secure()
 param graphClientSecret string
 param otlpEndpoint string
+param acsPolicies string
 
 var appName = 'adrp-${resourceToken}'
 var placeholderImage = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
@@ -95,6 +96,7 @@ var env = concat(
   empty(pullAcceptAuthority) ? [] : [{ name: 'ADRP_PULL_ACCEPT_AUTHORITY', value: pullAcceptAuthority }],
   empty(pullAcceptanceBasis) ? [] : [{ name: 'ADRP_PULL_ACCEPTANCE_BASIS', value: pullAcceptanceBasis }],
   empty(pullAcceptedBy) ? [] : [{ name: 'ADRP_PULL_ACCEPTED_BY', value: pullAcceptedBy }],
+  empty(acsPolicies) ? [] : [{ name: 'ADRP_ACS_POLICIES', value: acsPolicies }],
   empty(graphClientId) ? [] : [{ name: 'ADRP_GRAPH_CLIENT_ID', value: graphClientId }],
   empty(graphTenantId) ? [] : [{ name: 'ADRP_GRAPH_TENANT_ID', value: graphTenantId }],
   empty(graphClientSecret) ? [] : [{ name: 'ADRP_GRAPH_CLIENT_SECRET', secretRef: 'graph-secret' }],

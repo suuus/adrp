@@ -1,0 +1,13 @@
+{
+  "policies": [
+    {
+      "tenant_id": "contoso",
+      "policy_id": "helpdesk",
+      "scope": "customer platform",
+      "tools": {
+        "disable_mfa": "Disable MFA",
+        "reset_password": "Reset a user's password"
+      }
+    }
+  ]
+}

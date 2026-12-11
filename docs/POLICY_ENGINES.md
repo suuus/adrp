@@ -145,5 +145,15 @@ Answers are taken when the policy is issued, so a newly ratified NEVER reaches
 the agent at its next poll, within one poll interval. For a decision that must
 take effect on the very next call, put that call behind AuthZEN or the guard.
 
-Tested against the ACS Rust engine (`ActivatedPolicy::activate_from_memory`)
-and the remote-policy validator, version `0.4.0-beta.2`.
+## Try it
+
+[`deploy/acs-sample`](../deploy/acs-sample/README.md) runs ACS's own Python agent
+host (`agent-control-spec` and `agent-control-spec-remote-policy` 0.4.0b2) in a
+Linux container. Offline, it serves sample decisions, enforces them before each
+tool call, sends ALWAYS ASK and UNRESOLVED to an approval resolver, ratifies a
+new decision, and shows the next poll enforcing it. Pointed at a deployed
+service (`deploy/azure` with `ADRP_ACS_POLICIES` set), it downloads the policy
+over HTTPS with the API key and enforces records pulled from SharePoint.
+
+ACS sends a credential only over HTTPS; plain HTTP is accepted for loopback
+addresses only, and then without a key.
