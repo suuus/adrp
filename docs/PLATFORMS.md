@@ -449,8 +449,16 @@ a365 develop-mcp register-external-mcp-server -f register-adrp.json
   `oauth2PermissionGrants` (`consentType: AllPrincipals`) through Microsoft
   Graph.
 - An admin approves the server in the Microsoft 365 admin center (**Agents >
-  Tools > Registry**). There is no CLI for this step. In Copilot Studio, the
-  first call asks the user to create a connection and enter the API key.
+  Tools > Registry**). The `a365` CLI has no approve command. With an Agent
+  365 licence in the tenant, the Graph beta Package Management API can do the
+  same thing: `GET /beta/copilot/admin/catalog/packages/{titleId}?$select=id,requestMetadata`
+  returns the pending publication request, and `POST
+  /beta/copilot/admin/catalog/packages/{titleId}/publish` approves it.
+  `{titleId}` is the `mosTitleId` that registration returns, and the calls
+  need the delegated `CopilotPackages.ReadWrite.All` scope. Without the
+  licence, Graph answers 403 ("Customer must be a licensed for Agent 365").
+  In Copilot Studio, the first call asks the user to create a connection and
+  enter the API key.
 - On macOS with Homebrew .NET, set `DOTNET_ROOT` to the Homebrew .NET
   `libexec` folder and `DOTNET_ROLL_FORWARD=Major` to run the `a365` tool.
 
