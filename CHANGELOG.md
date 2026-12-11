@@ -2,6 +2,15 @@
 
 All notable changes to ADRP will be documented here.
 
+## Unreleased
+
+### Changed
+
+- `deploy/foundry/azure.yaml` uses the current azd hosted-agent schema
+  (azd 1.40, `azure.ai.agents` 1.3): flat service properties plus an
+  `azure.ai.project` service. Deployed to Microsoft Foundry and invoked over
+  Entra-authenticated HTTPS; `docs/PLATFORMS.md` has the steps and results.
+
 ## 0.4.1 - 2026-12-11
 
 ### Added

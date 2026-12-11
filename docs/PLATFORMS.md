@@ -227,9 +227,47 @@ The [`Dockerfile`](../Dockerfile) builds the service for port 8088 with
 dependencies, so the image copies the package and runs `python -m adrp`. The
 build needs no package index and runs as a non-root user.
 [`deploy/foundry/azure.yaml`](../deploy/foundry/azure.yaml) declares it as an
-`azure.ai.agent` service of kind `hosted` with the `invocations` protocol.
-Foundry terminates TLS and authenticates callers. Hosted agents are in
-preview, so confirm the manifest with `azd ai agent init` before `azd up`.
+`azure.ai.agent` service of kind `hosted` with the `invocations` protocol,
+plus the `azure.ai.project` it runs in. It needs azd 1.40 or later with the
+`azure.ai.agents` extension (1.3 or later).
+
+The image holds no decisions. Put reviewed snapshots in a `decisions/` folder
+at the repository root and add one line to the [`Dockerfile`](../Dockerfile)
+before `USER adrp`, so CI rebuilds the image whenever the registry changes:
+
+```dockerfile
+COPY decisions /decisions
+```
+
+Then provision and deploy:
+
+```bash
+cd deploy/foundry
+azd env new adrp
+azd env set AZURE_SUBSCRIPTION_ID <subscription-id>
+azd env set AZURE_LOCATION <hosted-agent region, for example swedencentral>
+azd ai agent doctor        # checks the manifest, sign-in and project
+azd up                     # Foundry project, registry, remote build, deploy
+azd ai agent invoke adrp-intent \
+  '{"operation":"autonomy","scope":"production deployments","action":"Deploy to EU"}'
+```
+
+Foundry terminates TLS and requires an Entra token for the
+`https://ai.azure.com` audience; a call without one gets `401`. Any client can
+call the endpoint `azd up` prints:
+
+```bash
+curl -X POST "https://<account>.services.ai.azure.com/api/projects/<project>/agents/adrp-intent/endpoint/protocols/invocations?api-version=v1" \
+  -H "Authorization: Bearer $(az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv)" \
+  -H "Content-Type: application/json" \
+  -d '{"operation":"autonomy","scope":"production deployments","action":"Deploy to EU"}'
+```
+
+Verified on 11 December 2026 in Sweden Central: provisioning took about ten
+minutes and a redeploy about one. A ratified record returned `NEVER`,
+`ALWAYS_ASK` and `PROCEED` for its three boundaries and `UNRESOLVED` for an
+uncovered action. A cold call answered in about 2.4 seconds and warm calls in
+about 150 milliseconds. Remove a test deployment with `azd down --purge`.
 
 ### Azure Container Apps
 
