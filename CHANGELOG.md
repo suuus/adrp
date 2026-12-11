@@ -4,6 +4,17 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+### Added
+
+- `serve` reads its pull options from `ADRP_PULL_*` environment variables, for
+  hosts such as Foundry that take no command-line arguments, and logs source
+  errors from background pulls.
+- Cross-tenant reading: with `ADRP_GRAPH_CLIENT_ID` and `ADRP_GRAPH_TENANT_ID`,
+  ADRP gets an app token in the records tenant, proven by the managed
+  identity's federated assertion or, where federation is impossible,
+  `ADRP_GRAPH_CLIENT_SECRET`. Verified from a Foundry hosted agent pulling
+  OneDrive records in another tenant.
+
 ### Changed
 
 - `deploy/foundry/azure.yaml` uses the current azd hosted-agent schema

@@ -54,11 +54,57 @@ def managed_identity_token(resource: str) -> str | None:
     return token
 
 
+def federated_token(resource: str) -> str | None:
+    """App token in the tenant that holds the records, for when that tenant differs from the host's.
+
+    Set ADRP_GRAPH_CLIENT_ID and ADRP_GRAPH_TENANT_ID to a multi-tenant app. The app proves itself with the
+    managed identity's assertion (a federated credential, no secret) or, where federation is impossible,
+    with ADRP_GRAPH_CLIENT_SECRET.
+    """
+    client_id = os.environ.get("ADRP_GRAPH_CLIENT_ID")
+    tenant_id = os.environ.get("ADRP_GRAPH_TENANT_ID")
+    if resource != GRAPH_RESOURCE or not client_id or not tenant_id:
+        return None
+    fields = {"client_id": client_id, "scope": f"{resource}/.default", "grant_type": "client_credentials"}
+    secret = os.environ.get("ADRP_GRAPH_CLIENT_SECRET")
+    if secret:
+        fields["client_secret"] = secret
+    else:
+        assertion = managed_identity_token("api://AzureADTokenExchange")
+        if not assertion:
+            raise RemoteError(
+                "ADRP_GRAPH_CLIENT_ID needs a managed identity (IDENTITY_ENDPOINT) or ADRP_GRAPH_CLIENT_SECRET"
+            )
+        fields["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+        fields["client_assertion"] = assertion
+    login = os.environ.get("ADRP_LOGIN_BASE", "https://login.microsoftonline.com").rstrip("/")
+    form = urllib.parse.urlencode(fields).encode()
+    req = urllib.request.Request(
+        f"{login}/{urllib.parse.quote(tenant_id)}/oauth2/v2.0/token",
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            token = json.loads(response.read()).get("access_token")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise RemoteError(f"federated token exchange failed with {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, json.JSONDecodeError) as exc:
+        raise RemoteError(f"federated token exchange failed: {exc}") from exc
+    if not isinstance(token, str):
+        raise RemoteError("federated token exchange returned no access_token")
+    return token
+
+
 def access_token(resource: str) -> str:
-    """Explicit token variable, then managed identity, then the signed-in Azure CLI."""
+    """Explicit token variable, then a federated app token, then managed identity, then the Azure CLI."""
     explicit = os.environ.get(TOKEN_ENV[resource])
     if explicit:
         return explicit
+    federated = federated_token(resource)
+    if federated:
+        return federated
     managed = managed_identity_token(resource)
     if managed:
         return managed

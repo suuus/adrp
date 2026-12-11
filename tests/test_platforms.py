@@ -73,6 +73,8 @@ class FakeAzure:
         self.items: dict[str, str] = {}
         self.groups = {"grp-security"}
         self.user = USER
+        self.graph_auth: set[str] = set()
+        self.exchanges: list[dict[str, list[str]]] = []
         n, e, d = rsa_key(7)
         self.key = {"n": n, "e": e, "d": d}
         handler = self.handler()
@@ -116,6 +118,13 @@ class FakeAzure:
             def do_GET(self) -> None:
                 path = urllib.parse.unquote(self.path.split("?")[0])
                 prefix = "/v1.0/drives/drive1/items/"
+                if path.startswith("/v1.0/"):
+                    fake.graph_auth.add(self.headers.get("Authorization", ""))
+                if path == "/msi":
+                    resource = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["resource"][0]
+                    ok = self.headers.get("X-IDENTITY-HEADER") == "msi-secret"
+                    self.reply({"access_token": f"mi:{resource}"} if ok else {"error": "header"}, 200 if ok else 401)
+                    return
                 if self.label_get(path):
                     return
                 if path.startswith("/v1.0/shares/u!"):
@@ -153,6 +162,13 @@ class FakeAzure:
 
             def do_POST(self) -> None:
                 path = self.path.split("?")[0]
+                if path == "/records-tenant/oauth2/v2.0/token":
+                    form = urllib.parse.parse_qs(self.body().decode())
+                    fake.exchanges.append(form)
+                    proof = form.get("client_assertion") == ["mi:api://AzureADTokenExchange"] or form.get("client_secret") == ["s3cret"]
+                    trusted = proof and form["client_id"] == ["adrp-app"]
+                    self.reply({"access_token": "federated-graph"} if trusted else {"error": "invalid_client"}, 200 if trusted else 401)
+                    return
                 payload = json.loads(self.body() or b"{}")
                 if path == "/v1.0/me/checkMemberGroups":
                     self.reply({"value": [group for group in payload["groupIds"] if group in fake.groups]})
@@ -368,6 +384,33 @@ class PlatformTest(unittest.TestCase):
         )
         spine_result = next(item for item in spine_pull["results"] if item.get("decision_id") == "SPINE-001")
         self.assertNotEqual(spine_result.get("local_disposition"), "accepted")
+
+    def test_pull_with_federated_cross_tenant_token(self) -> None:
+        self.constitution()
+        self.publish_remote(self.security, self.remote_ratified(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]))))
+        env = {**os.environ, **self.azure.env(), "IDENTITY_ENDPOINT": f"{self.azure.base}/msi", "IDENTITY_HEADER": "msi-secret",
+               "ADRP_GRAPH_CLIENT_ID": "adrp-app", "ADRP_GRAPH_TENANT_ID": "records-tenant", "ADRP_LOGIN_BASE": self.azure.base}
+        env.pop("ADRP_GRAPH_TOKEN")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "pull", "--registry", str(self.decisions), "--destination", str(self.decisions / "imported"),
+             "--authority", "security", "--dry-run", "--as-of", AS_OF],
+            cwd=ROOT, text=True, capture_output=True, check=False, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(json.loads(result.stdout)["summary"], {"would_import": 1})
+        self.assertEqual(self.azure.graph_auth, {"Bearer federated-graph"})
+        self.assertEqual(self.azure.exchanges[0]["scope"], ["https://graph.microsoft.com/.default"])
+
+        # Where federation is impossible (for example a Foundry agent identity across tenants), a secret works instead.
+        for name in ("IDENTITY_ENDPOINT", "IDENTITY_HEADER"):
+            env.pop(name)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "pull", "--registry", str(self.decisions), "--destination", str(self.decisions / "imported"),
+             "--authority", "security", "--dry-run", "--as-of", AS_OF],
+            cwd=ROOT, text=True, capture_output=True, check=False, env={**env, "ADRP_GRAPH_CLIENT_SECRET": "s3cret"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertNotIn("client_assertion", self.azure.exchanges[-1])
 
     def test_identity_signature_policy_and_publish(self) -> None:
         jwk = self.ok("keys", "export", "--key-id", self.azure.kid)

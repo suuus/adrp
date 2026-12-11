@@ -2677,6 +2677,8 @@ def serve_command(args: argparse.Namespace) -> int:
                         dry_run=False,
                     )
                     sys.stderr.write(f"adrp pull: {json.dumps(result['summary'])}\n")
+                    for error in result["errors"]:
+                        sys.stderr.write(f"adrp pull error: {error['source']}: {error['error'][:500]}\n")
                 except Exception as exc:  # keep serving the last good snapshot set
                     sys.stderr.write(f"adrp pull failed: {exc}\n")
                 threading.Event().wait(args.pull_every)
@@ -3175,12 +3177,14 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--decisions", action="append", default=[], help="decision paths; default $ADRP_DECISIONS or .github/decisions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8088)
-    serve.add_argument("--pull-every", type=int, default=None, help="seconds between pulls from registered sources (at least 60)")
-    serve.add_argument("--pull-destination", dest="registry_destination")
-    serve.add_argument("--confirm-scope", action="store_true")
-    serve.add_argument("--accept-authority", action="store_true")
-    serve.add_argument("--acceptance-basis")
-    serve.add_argument("--accepted-by")
+    env = os.environ.get
+    serve.add_argument("--pull-every", type=int, default=env("ADRP_PULL_EVERY"),
+                       help="seconds between pulls from registered sources (at least 60); default $ADRP_PULL_EVERY")
+    serve.add_argument("--pull-destination", dest="registry_destination", default=env("ADRP_PULL_DESTINATION"))
+    serve.add_argument("--confirm-scope", action="store_true", default=env("ADRP_PULL_CONFIRM_SCOPE") == "1")
+    serve.add_argument("--accept-authority", action="store_true", default=env("ADRP_PULL_ACCEPT_AUTHORITY") == "1")
+    serve.add_argument("--acceptance-basis", default=env("ADRP_PULL_ACCEPTANCE_BASIS"))
+    serve.add_argument("--accepted-by", default=env("ADRP_PULL_ACCEPTED_BY"))
     serve.set_defaults(handler=serve_command)
 
     mcp = commands.add_parser("mcp", help="serve the read-only resolution tools as a stdio MCP server")

@@ -199,13 +199,34 @@ ADRP_SERVE_API_KEY=… adrp serve --host 0.0.0.0 \
 ```
 
 `--pull-every` (at least 60 seconds) refreshes from the registered sources in
-the background and keeps serving the last good set if a pull fails. The pull
-destination must be inside a `--decisions` path. In Container Apps or App
-Service, ADRP takes Graph tokens from the managed identity
-(`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, optional `AZURE_CLIENT_ID`); grant
-that identity read access to the registered sites. Foundry hosted agents may
-not expose that endpoint: provide `ADRP_GRAPH_TOKEN` from a refreshing source,
-or bake reviewed snapshots into the image and refresh them in CI instead. Set `ADRP_SERVE_API_KEY` to
+the background and keeps serving the last good set if a pull fails; each pull
+logs its summary and any source errors to stderr. The pull destination must be
+inside a `--decisions` path. Every pull option can also come from the
+environment (`ADRP_PULL_EVERY`, `ADRP_PULL_DESTINATION`,
+`ADRP_PULL_CONFIRM_SCOPE=1`, `ADRP_PULL_ACCEPT_AUTHORITY=1`,
+`ADRP_PULL_ACCEPTANCE_BASIS`, `ADRP_PULL_ACCEPTED_BY`), for hosts such as
+Foundry that do not take command-line arguments.
+
+ADRP takes Graph tokens from the host's managed identity (`IDENTITY_ENDPOINT`,
+`IDENTITY_HEADER`, optional `AZURE_CLIENT_ID`) in Container Apps, App Service
+and Foundry hosted agents. When the identity lives in the same tenant as the
+records, grant it read access to the registered sites, preferably with
+`Sites.Selected` and a per-site grant.
+
+When the records live in another tenant, set `ADRP_GRAPH_CLIENT_ID` and
+`ADRP_GRAPH_TENANT_ID` to a multi-tenant app that is consented in the records
+tenant. The app proves itself in one of two ways:
+
+- **Federated credential, no secret:** add the host's managed identity to the
+  app as a federated identity credential. ADRP exchanges the identity's
+  `api://AzureADTokenExchange` assertion for an app token. This works for
+  user-assigned managed identities, for example in Container Apps.
+- **Client secret:** set `ADRP_GRAPH_CLIENT_SECRET`. Use this only where
+  federation is impossible: a Foundry agent identity is itself federated, and
+  Entra refuses to chain it (`AADSTS700231`). Keep the secret short-lived, pass
+  it as a platform setting, never in the image, and rotate it.
+
+Set `ADRP_SERVE_API_KEY` to
 require an `x-api-key` header or bearer token on `/mcp` and `/invocations`
 whenever the platform does not authenticate callers for you.
 
@@ -268,6 +289,16 @@ minutes and a redeploy about one. A ratified record returned `NEVER`,
 `ALWAYS_ASK` and `PROCEED` for its three boundaries and `UNRESOLVED` for an
 uncovered action. A cold call answered in about 2.4 seconds and warm calls in
 about 150 milliseconds. Remove a test deployment with `azd down --purge`.
+
+The same deployment then pulled live from Microsoft 365 instead of baked
+snapshots. The image held only the board's meta-spine and constitution, with
+OneDrive folders in another tenant registered as sources. Every 60 seconds the
+agent read them through an app consented in that tenant: it imported the
+security team's records and answered `NEVER` for "Disable MFA". A business-unit
+record trespassing on the security topic stayed at `needs_review`. Pass
+settings such as the client secret through the service's `env` map in
+`azure.yaml` (for example `ADRP_GRAPH_CLIENT_SECRET: ${ADRP_GRAPH_CLIENT_SECRET}`,
+set with `azd env set`), never in the Dockerfile.
 
 ### Azure Container Apps
 
@@ -399,6 +430,10 @@ Point the clients at a fake endpoint:
 | `ADRP_GRAPH_TOKEN`, `ADRP_KEYVAULT_TOKEN` | Bearer tokens; otherwise a managed identity, then `az account get-access-token`, is used. The Azure CLI's Graph token covers identity checks but not SharePoint files. |
 | `ADRP_KEYVAULT_INSECURE_HOSTS` | Comma-separated hosts allowed to use `http` key ids (tests only). |
 | `ADRP_DECISIONS` | Default decision paths for `serve` and `mcp`. |
+| `ADRP_PULL_EVERY`, `ADRP_PULL_DESTINATION`, `ADRP_PULL_CONFIRM_SCOPE`, `ADRP_PULL_ACCEPT_AUTHORITY`, `ADRP_PULL_ACCEPTANCE_BASIS`, `ADRP_PULL_ACCEPTED_BY` | Defaults for the matching `serve` pull options. |
+| `ADRP_GRAPH_CLIENT_ID`, `ADRP_GRAPH_TENANT_ID` | Multi-tenant app for reading records in another tenant; proves itself with the managed identity's federated assertion. |
+| `ADRP_GRAPH_CLIENT_SECRET` | Client secret for that app, only where federation is impossible. |
+| `ADRP_LOGIN_BASE` | Entra login host (default `https://login.microsoftonline.com`); for sovereign clouds and tests. |
 | `ADRP_SERVE_API_KEY` | API key required by `serve`. |
 
 `tests/test_platforms.py` runs pull, discovery, identity, signing, publishing
