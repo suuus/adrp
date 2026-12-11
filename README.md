@@ -222,8 +222,10 @@ escalates to `ALWAYS_ASK`.
   policy sets one). Tested against a real Microsoft 365 tenant, including a
   Foundry hosted agent and a Microsoft 365 Copilot agent
   ([`deploy/m365-agent`](deploy/m365-agent/README.md)) that both answer from
-  records pulled live from OneDrive. A guard for code agents and `adrp
-  reconcile` show whether each answer was honoured
+  records pulled live from OneDrive. The Agent 365 Tooling Gateway can front
+  `adrp serve` as a bring-your-own MCP server, so admins approve and block it
+  in the Microsoft 365 admin center and Defender logs every call. A guard for
+  code agents and `adrp reconcile` show whether each answer was honoured
   ([`deploy/guard-sample`](deploy/guard-sample/README.md)).
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
 - [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).

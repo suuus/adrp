@@ -10,6 +10,7 @@ actually lives.
 | Bring a domain's decisions into a repository | `adrp pull` | SharePoint / OneDrive via Microsoft Graph |
 | Find decision documents nobody registered yet | `adrp discover` | Work IQ MCP **or** Microsoft 365 SharePoint MCP |
 | Let any agent ask "may I?" | `adrp serve` / `adrp mcp` | Microsoft Foundry hosted agent, Azure Container Apps, Copilot Studio, M365 Copilot, GitHub Copilot |
+| Govern and audit the service agents ask | `adrp serve` as a bring-your-own MCP server | Agent 365 Tooling Gateway, Microsoft 365 admin center, Microsoft Defender |
 | Prove who ratified and that nothing changed since | `adrp ratify --verify-identity entra --sign-key …`, `adrp publish` | Entra ID, Azure Key Vault, Microsoft Purview |
 
 ADRP stays a standard-library CLI. Every remote call uses a bearer token from
@@ -36,7 +37,9 @@ flowchart LR
     end
     REPO[".github/decisions<br/>verbatim snapshots + sidecars"]
     SVC["adrp serve<br/>Foundry / Container Apps"]
-    AGENTS["Agents<br/>GitHub Copilot, Copilot Studio,<br/>M365 Copilot, Foundry"]
+    A365["Agent 365<br/>Tooling Gateway"]
+    AGENTS["Agents<br/>M365 Copilot, Foundry"]
+    GWAGENTS["Agents<br/>Copilot Studio, GitHub Copilot,<br/>VS Code, Claude Code"]
 
     WIQ -- "adrp discover" --> REPO
     SPMCP -- "adrp discover" --> REPO
@@ -45,6 +48,8 @@ flowchart LR
     BOARD -- "adrp pull" --> REPO
     REPO --> SVC
     SVC -- "MCP / invocations" --> AGENTS
+    SVC -- "MCP" --> A365
+    A365 -- "approved, logged in Defender" --> GWAGENTS
     ENTRA -. "ratify --verify-identity" .-> REPO
     KV -. "ratify --sign-key" .-> REPO
     REPO -- "adrp publish" --> SEC
@@ -341,6 +346,95 @@ and can present an Entra token.
 Instruct the agent to call `adrp_autonomy` before consequential actions and to
 treat `ALWAYS_ASK` and `UNRESOLVED` as stop-and-ask.
 
+### Agent 365 Tooling Gateway
+
+Agent 365 can govern ADRP itself. Registered as a bring-your-own MCP server,
+`adrp serve` sits behind the Agent 365 Tooling Gateway: an admin approves it
+once in the Microsoft 365 admin center, can block it later, sees the tools it
+exposes, and every call through the gateway lands in Microsoft Defender. The
+agents still get the same four answers; the organisation now also governs the
+service that gives them.
+
+| Client | Path to ADRP |
+| --- | --- |
+| Copilot Studio, Visual Studio Code, Claude Code, GitHub Copilot CLI | Agent 365 Tooling Gateway (`ext_ADRP`) → `adrp serve` |
+| Microsoft 365 Copilot declarative agents, Foundry | `adrp serve` `/mcp` or invocations, directly |
+
+Requirements: a Microsoft 365 E7 or Agent 365 licence, the Agent 365 CLI
+(`a365`, preview), the "Agent 365 Tools" service principal
+(`ea9ffc3e-8a23-4a7d-836d-234d7c7565c1`) in the tenant, and `adrp serve` on a
+public HTTPS endpoint with an API key, such as the Container Apps deployment
+above.
+
+Register the server:
+
+```sh
+# The service principal for "Agent 365 Tools" (ea9ffc3e-8a23-4a7d-836d-234d7c7565c1)
+# must exist in the tenant. The CLI reads the tenant from the Azure CLI,
+# so select the target tenant first.
+az account set --subscription <subscription in the target tenant>
+a365 develop-mcp register-external-mcp-server -f register-adrp.json
+```
+
+```json
+{
+  "serverName": "ext_ADRP",
+  "serverUrl": "https://<adrp-host>/mcp",
+  "authType": "APIKey",
+  "apiKey": {"location": "Header", "name": "x-api-key"},
+  "publisherName": "<publisher>",
+  "description": "Asks ratified ADRP decision records whether an agent may take an action.",
+  "tools": [
+    {"name": "adrp_resolve", "description": "..."},
+    {"name": "adrp_autonomy", "description": "..."},
+    {"name": "adrp_registry", "description": "..."},
+    {"name": "adrp_discover", "description": "..."},
+    {"name": "adrp_report", "description": "..."}
+  ]
+}
+```
+
+- The server name must start with `ext_` and be at most 20 characters, and the
+  description at most 80 characters.
+- Registration creates `<name>-A365Proxy`, `<name>-PublicClients` and, on the
+  service side, `<name> - BYO`. A failed attempt can leave these behind, and the
+  CLI does not roll them back. Delete them, and purge them from
+  `directory/deletedItems`, before retrying: a leftover `- BYO` app keeps the
+  identifier URI, and the retry fails with "identity was modified by another
+  request" or an `identifierUris` conflict. A failed attempt can also leave a
+  connector with the same display name, which only a new server name gets
+  around.
+- Grant consent for `Tools.ListInvoke.All` on the `<name> - BYO` app to both
+  client apps. If `az ad app permission admin-consent` fails, create
+  `oauth2PermissionGrants` (`consentType: AllPrincipals`) through Microsoft
+  Graph.
+- An admin approves the server in the Microsoft 365 admin center (**Agents >
+  Tools > Registry**). The `a365` CLI has no approve command. With an Agent
+  365 licence in the tenant, the Graph beta Package Management API can do the
+  same thing: `GET /beta/copilot/admin/catalog/packages/{titleId}?$select=id,requestMetadata`
+  returns the pending publication request, and `POST
+  /beta/copilot/admin/catalog/packages/{titleId}/publish` approves it.
+  `{titleId}` is the `mosTitleId` that registration returns, and the calls
+  need the delegated `CopilotPackages.ReadWrite.All` scope. Without the
+  licence, Graph answers 403 ("Customer must be a licensed for Agent 365").
+- On macOS with Homebrew .NET, set `DOTNET_ROOT` to the Homebrew .NET
+  `libexec` folder and `DOTNET_ROLL_FORWARD=Major` to run the `a365` tool.
+
+Use the approved server:
+
+- **Copilot Studio**: in the agent's **Tools**, add an MCP server and choose
+  `ext_ADRP` from the registry. The first call asks for a one-time connection,
+  where the user enters the ADRP API key.
+- **Visual Studio Code, Claude Code, GitHub Copilot CLI**: connect through the
+  gateway as described in
+  [Connect MCP servers to developer clients](https://learn.microsoft.com/microsoft-agent-365/add-mcp-tools-developer-experiences#connect-mcp-servers-to-developer-clients).
+- **Block or remove**: **Agents > Tools > Registry** in the Microsoft 365 admin
+  center. Blocking stops calls through the gateway; it doesn't stop direct
+  calls to `/mcp`, so keep the API key with the gateway connection only.
+
+See [Bring your own MCP server](https://learn.microsoft.com/microsoft-agent-365/admin/manage-byo-mcp-server)
+for the full admin flow.
+
 ### Evidence: was the answer honoured?
 
 An answer is only half the record. ADRP records the other half in the places
@@ -396,71 +490,10 @@ shows that it held.
 - With a Microsoft 365 E7 or Agent 365 licence assigned, agent telemetry in the
   span shape above appears in Microsoft Defender (`CloudAppEvents`) and
   Microsoft Purview.
-- The Tooling Gateway can front `adrp serve` as a bring-your-own MCP server
-  (`a365 develop-mcp register-external-mcp-server`, API key in a header, then
-  admin approval in the Microsoft 365 admin center). Microsoft then logs every
-  call itself. In preview, the gateway serves Copilot Studio, Visual Studio
-  Code, Claude Code and GitHub Copilot CLI; Foundry and Microsoft 365
-  declarative agents still call `/mcp` directly. Gateway calls appear in
-  Defender advanced hunting as `CloudAppEvents | where ActionType ==
-  "ExecuteToolByGateway"`.
-
-Registering with the gateway (tested on a demo tenant with CLI
-3.0.3-preview):
-
-```sh
-# The service principal for "Agent 365 Tools" (ea9ffc3e-8a23-4a7d-836d-234d7c7565c1)
-# must exist in the tenant. The CLI reads the tenant from the Azure CLI,
-# so select the target tenant first.
-az account set --subscription <subscription in the target tenant>
-a365 develop-mcp register-external-mcp-server -f register-adrp.json
-```
-
-```json
-{
-  "serverName": "ext_ADRP",
-  "serverUrl": "https://<adrp-host>/mcp",
-  "authType": "APIKey",
-  "apiKey": {"location": "Header", "name": "x-api-key"},
-  "publisherName": "<publisher>",
-  "description": "Asks ratified ADRP decision records whether an agent may take an action.",
-  "tools": [
-    {"name": "adrp_resolve", "description": "..."},
-    {"name": "adrp_autonomy", "description": "..."},
-    {"name": "adrp_registry", "description": "..."},
-    {"name": "adrp_discover", "description": "..."},
-    {"name": "adrp_report", "description": "..."}
-  ]
-}
-```
-
-- The server name must start with `ext_` and be at most 20 characters, and the
-  description at most 80 characters.
-- Registration creates `<name>-A365Proxy`, `<name>-PublicClients` and, on the
-  service side, `<name> - BYO`. A failed attempt can leave these behind, and the
-  CLI does not roll them back. Delete them, and purge them from
-  `directory/deletedItems`, before retrying: a leftover `- BYO` app keeps the
-  identifier URI, and the retry fails with "identity was modified by another
-  request" or an `identifierUris` conflict. A failed attempt can also leave a
-  connector with the same display name, which only a new server name gets
-  around.
-- Grant consent for `Tools.ListInvoke.All` on the `<name> - BYO` app to both
-  client apps. If `az ad app permission admin-consent` fails, create
-  `oauth2PermissionGrants` (`consentType: AllPrincipals`) through Microsoft
-  Graph.
-- An admin approves the server in the Microsoft 365 admin center (**Agents >
-  Tools > Registry**). The `a365` CLI has no approve command. With an Agent
-  365 licence in the tenant, the Graph beta Package Management API can do the
-  same thing: `GET /beta/copilot/admin/catalog/packages/{titleId}?$select=id,requestMetadata`
-  returns the pending publication request, and `POST
-  /beta/copilot/admin/catalog/packages/{titleId}/publish` approves it.
-  `{titleId}` is the `mosTitleId` that registration returns, and the calls
-  need the delegated `CopilotPackages.ReadWrite.All` scope. Without the
-  licence, Graph answers 403 ("Customer must be a licensed for Agent 365").
-  In Copilot Studio, the first call asks the user to create a connection and
-  enter the API key.
-- On macOS with Homebrew .NET, set `DOTNET_ROOT` to the Homebrew .NET
-  `libexec` folder and `DOTNET_ROLL_FORWARD=Major` to run the `a365` tool.
+- Calls through the [Agent 365 Tooling Gateway](#agent-365-tooling-gateway)
+  are logged by Microsoft, not by ADRP or the agent:
+  `CloudAppEvents | where ActionType == "ExecuteToolByGateway"` in Defender
+  advanced hunting shows which agent called which ADRP tool, and when.
 
 Microsoft 365 already writes a Purview audit record (`CopilotInteraction`) for
 each conversation with a Copilot agent, with the user and the prompt, so

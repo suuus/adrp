@@ -14,6 +14,9 @@ All notable changes to ADRP will be documented here.
   identity's federated assertion or, where federation is impossible,
   `ADRP_GRAPH_CLIENT_SECRET`. Verified from a Foundry hosted agent pulling
   OneDrive records in another tenant.
+- PLATFORMS: registering `adrp serve` with the Agent 365 Tooling Gateway as a
+  bring-your-own MCP server, approving it (admin center or the Graph Package
+  Management API), and auditing gateway calls in Defender.
 - `deploy/m365-agent`: a declarative agent for Microsoft 365 Copilot whose
   action is the ADRP MCP server, authenticated with the server's API key.
   Verified in Microsoft 365 Copilot against the server on Azure Container Apps.
