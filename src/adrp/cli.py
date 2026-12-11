@@ -28,7 +28,7 @@ from adrp import graph, server, signing, telemetry  # noqa: E402
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
