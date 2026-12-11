@@ -401,7 +401,58 @@ shows that it held.
   admin approval in the Microsoft 365 admin center). Microsoft then logs every
   call itself. In preview, the gateway serves Copilot Studio, Visual Studio
   Code, Claude Code and GitHub Copilot CLI; Foundry and Microsoft 365
-  declarative agents still call `/mcp` directly.
+  declarative agents still call `/mcp` directly. Gateway calls appear in
+  Defender advanced hunting as `CloudAppEvents | where ActionType ==
+  "ExecuteToolByGateway"`.
+
+Registering with the gateway (tested on a demo tenant with CLI
+3.0.3-preview):
+
+```sh
+# The service principal for "Agent 365 Tools" (ea9ffc3e-8a23-4a7d-836d-234d7c7565c1)
+# must exist in the tenant. The CLI reads the tenant from the Azure CLI,
+# so select the target tenant first.
+az account set --subscription <subscription in the target tenant>
+a365 develop-mcp register-external-mcp-server -f register-adrp.json
+```
+
+```json
+{
+  "serverName": "ext_ADRP",
+  "serverUrl": "https://<adrp-host>/mcp",
+  "authType": "APIKey",
+  "apiKey": {"location": "Header", "name": "x-api-key"},
+  "publisherName": "<publisher>",
+  "description": "Asks ratified ADRP decision records whether an agent may take an action.",
+  "tools": [
+    {"name": "adrp_resolve", "description": "..."},
+    {"name": "adrp_autonomy", "description": "..."},
+    {"name": "adrp_registry", "description": "..."},
+    {"name": "adrp_discover", "description": "..."},
+    {"name": "adrp_report", "description": "..."}
+  ]
+}
+```
+
+- The server name must start with `ext_` and be at most 20 characters, and the
+  description at most 80 characters.
+- Registration creates `<name>-A365Proxy`, `<name>-PublicClients` and, on the
+  service side, `<name> - BYO`. A failed attempt can leave these behind, and the
+  CLI does not roll them back. Delete them, and purge them from
+  `directory/deletedItems`, before retrying: a leftover `- BYO` app keeps the
+  identifier URI, and the retry fails with "identity was modified by another
+  request" or an `identifierUris` conflict. A failed attempt can also leave a
+  connector with the same display name, which only a new server name gets
+  around.
+- Grant consent for `Tools.ListInvoke.All` on the `<name> - BYO` app to both
+  client apps. If `az ad app permission admin-consent` fails, create
+  `oauth2PermissionGrants` (`consentType: AllPrincipals`) through Microsoft
+  Graph.
+- An admin approves the server in the Microsoft 365 admin center (**Agents >
+  Tools > Registry**). There is no CLI for this step. In Copilot Studio, the
+  first call asks the user to create a connection and enter the API key.
+- On macOS with Homebrew .NET, set `DOTNET_ROOT` to the Homebrew .NET
+  `libexec` folder and `DOTNET_ROLL_FORWARD=Major` to run the `a365` tool.
 
 Microsoft 365 already writes a Purview audit record (`CopilotInteraction`) for
 each conversation with a Copilot agent, with the user and the prompt, so
