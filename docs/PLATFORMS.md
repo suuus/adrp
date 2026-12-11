@@ -276,7 +276,7 @@ The meta-spine may carry a `ratification_policy`:
 | --- | --- |
 | `identity: entra` | Every governed record needs `ratification.identity`, proven through Microsoft Graph. If the ratifying domain has a `ratifier_group`, the identity must name that group. |
 | `signature: required` | Every governed record needs a detached RS256 JWS in `signature_ref`, made by a key pinned in `signing_keys`. |
-| `record_label` | The Purview retention label that `adrp publish` applies. |
+| `record_label` | The Purview retention label that `adrp publish` applies. `adrp pull` rejects a governed record from SharePoint whose file does not carry this label, so an edited or unlabelled copy dropped into a registered library is never imported. Local folder sources have no labels and are not checked. |
 
 Rules that keep the policy honest:
 

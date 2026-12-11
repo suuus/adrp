@@ -205,6 +205,16 @@ class SharePointClient:
     def apply_retention_label(self, drive_id: str, item_id: str, label: str) -> dict[str, Any]:
         return self.files_json("PATCH", f"{self.base}/drives/{drive_id}/items/{item_id}/retentionLabel", {"name": label})
 
+    def retention_label(self, drive_id: str, item_id: str) -> dict[str, Any] | None:
+        """The Purview retention label on an item, or None when it carries none."""
+        try:
+            label = self.files_json("GET", f"{self.base}/drives/{drive_id}/items/{item_id}/retentionLabel")
+        except RemoteError as exc:
+            if " failed with 404" in str(exc):
+                return None
+            raise
+        return label if label.get("name") else None
+
     def me(self) -> dict[str, Any]:
         return request_json("GET", f"{self.base}/me?$select=id,userPrincipalName,displayName", token=self.token)
 

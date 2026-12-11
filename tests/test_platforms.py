@@ -116,6 +116,8 @@ class FakeAzure:
             def do_GET(self) -> None:
                 path = urllib.parse.unquote(self.path.split("?")[0])
                 prefix = "/v1.0/drives/drive1/items/"
+                if self.label_get(path):
+                    return
                 if path.startswith("/v1.0/shares/u!"):
                     token = path.split("/")[3][2:]
                     url = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
@@ -188,6 +190,17 @@ class FakeAzure:
                     return
                 fake.labels[fake.items[item]] = name
                 self.reply({"name": name})
+
+            def label_get(self, path: str) -> bool:
+                prefix, suffix = "/v1.0/drives/drive1/items/", "/retentionLabel"
+                if not (path.startswith(prefix) and path.endswith(suffix)):
+                    return False
+                name = fake.labels.get(fake.items.get(path[len(prefix):-len(suffix)], ""))
+                if name:
+                    self.reply({"name": name, "retentionSettings": {"isRecordLocked": True}})
+                else:
+                    self.reply({"error": {"code": "itemNotFound"}}, 404)
+                return True
 
         return Handler
 
@@ -411,6 +424,21 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(mislabelled.returncode, 2)
         self.assertIn("uploaded http", mislabelled.stderr)
         self.assertIn("could not apply retention label 'Missing label'", mislabelled.stderr)
+
+        # Pull only trusts governed records that carry the policy's Purview label.
+        raw = self.azure.files[published["web_url"]]
+        self.azure.files[f"{self.business}/BIZ-001.unlabelled.json"] = raw
+        self.azure.files[f"{self.business}/BIZ-001.other.json"] = raw
+        self.azure.labels[f"{self.business}/BIZ-001.other.json"] = "General"
+        pulled = json.loads(self.run_cli(
+            "pull", "--registry", str(self.decisions), "--destination", str(self.root / "pulled"),
+            "--authority", "business", "--dry-run", "--as-of", AS_OF,
+        ).stdout)
+        by_url = {item["source_uri"].rsplit("/", 1)[1]: item for item in pulled["results"]}
+        self.assertEqual(by_url["BIZ-001.v001.json"]["status"], "would_import")
+        self.assertEqual(by_url["BIZ-001.unlabelled.json"]["status"], "rejected")
+        self.assertIn("no Purview retention label", by_url["BIZ-001.unlabelled.json"]["reason"])
+        self.assertIn("labelled 'General'", by_url["BIZ-001.other.json"]["reason"])
 
         refused = self.run_cli("publish", "--target", str(self.decisions / "SEC-006.json"), "--registry", str(self.decisions))
         self.assertIn("ratification policy", refused.stderr)

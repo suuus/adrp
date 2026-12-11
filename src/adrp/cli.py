@@ -2222,15 +2222,34 @@ def list_source(source: str, client_factory) -> list[dict[str, Any]]:
         folder = local_path(source)
         fail(folder.is_dir(), f"source folder not found: {source}")
         return [
-            {"name": path.name, "uri": f"{source.rstrip('/')}/{path.name}", "etag": None, "fetch": path.read_bytes}
+            {"name": path.name, "uri": f"{source.rstrip('/')}/{path.name}", "etag": None, "fetch": path.read_bytes, "label": None}
             for path in sorted(folder.glob("*.json"))
             if not path.name.endswith(".source.json")
         ]
     client = client_factory()
     return [
-        {"name": item.name, "uri": item.web_url, "etag": item.etag, "fetch": (lambda item=item: client.download(item))}
+        {
+            "name": item.name,
+            "uri": item.web_url,
+            "etag": item.etag,
+            "fetch": (lambda item=item: client.download(item)),
+            "label": (lambda item=item: client.retention_label(item.drive_id, item.item_id)),
+        }
         for item in client.list_json(source)
     ]
+
+
+def record_label_problem(record: dict[str, Any], registry: dict[str, Any], label_reader) -> str | None:
+    """A governed record from SharePoint must carry the registry's Purview record label."""
+    required = (registry.get("ratification_policy") or {}).get("record_label")
+    if not required or not record.get("governance") or label_reader is None:
+        return None
+    label = label_reader()
+    if not label:
+        return f"source carries no Purview retention label; the ratification policy requires {required!r}"
+    if label["name"] != required:
+        return f"source is labelled {label['name']!r}; the ratification policy requires {required!r}"
+    return None
 
 
 def imported_sidecars(root: Path) -> dict[tuple[str, str], tuple[Path, dict[str, Any]]]:
@@ -2298,6 +2317,10 @@ def pull_sources(
                     continue
                 validate_record(record)
                 outcome.update(decision_id=record["decision_id"], record_version=record["record_version"])
+                label_problem = record_label_problem(record, registry, item["label"])
+                if label_problem:
+                    results.append({**outcome, "status": "rejected", "reason": label_problem})
+                    continue
                 digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
                 known = existing.get((record["record_id"], str(record["record_version"])))
                 if known and not known[0].with_name(known[0].name.replace(".source.json", ".json")).exists():

@@ -4,6 +4,13 @@ All notable changes to ADRP will be documented here.
 
 ## Unreleased
 
+### Added
+
+- `adrp pull` checks the Purview retention label on governed records from
+  SharePoint. When the ratification policy sets `record_label`, a file without
+  that label is rejected, so only records published through `adrp publish` (or
+  labelled by a records manager) are imported.
+
 ### Fixed
 
 - `adrp serve` closes the connection after an early 400, 401 or 404, so an
