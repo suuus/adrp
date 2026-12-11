@@ -1,7 +1,7 @@
 {
   "name": "adrp",
   "description": "Record and resolve the Intent layer of ISEE with human-ratified Ape Decision Record Profile records.",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "author": {
     "name": "Suzanne Daniels",
     "url": "https://github.com/suuus/adrp"

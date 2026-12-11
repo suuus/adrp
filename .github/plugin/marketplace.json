@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "The deterministic ADRP Intent record layer for the ISEE Framework.",
-    "version": "0.4.3"
+    "version": "0.4.4"
   },
   "plugins": [
     {
       "name": "adrp",
       "description": "Record and resolve decision-bearing Intent for the ISEE Framework.",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "source": "."
     }
   ]
