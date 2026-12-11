@@ -146,8 +146,14 @@ Either MCP server can produce the hits. Both run with the user's own Microsoft
 | --- | --- | --- |
 | Best for | Natural-language search across mail, chats, meetings and files | Direct, structured access to sites, libraries, folders and files |
 | Start | `npx -y @microsoft/workiq mcp`, or the `workiq@work-iq` Copilot plugin | Remote server `https://agent365.svc.cloud.microsoft/agents/tenants/<tenant-id>/servers/mcp_SharePointRemoteServer` (preview) |
-| Requires | Tenant admin consent and Microsoft 365 Copilot licensing | Agent 365 / Copilot Studio tooling enabled for the tenant |
+| Requires | Tenant admin consent (including `WorkIQ.Read` and `WorkIQSettings.Read.All`), Microsoft 365 Copilot licensing, and a pay-as-you-go billing policy for Work IQ | Service principals for the Agent 365 MCP servers and consent to `Tools.ListInvoke.All` on the server app |
 | Use with ADRP | Ask it to find decision records, then `adrp discover` | List the registered library, then `adrp discover` or `adrp pull` |
+
+Work IQ returns `403 Forbidden`, or "The caller tenant does not have a billing
+policy configured for WorkIQ", until an admin connects Work IQ to a billing
+policy. Set one up in the Microsoft 365 admin center under **Billing** >
+**Pay-as-you-go**, backed by an Azure subscription in the same tenant. Without
+it, use the SharePoint MCP server. It produces the same hit list.
 
 [`deploy/mcp/copilot-mcp-config.json`](../deploy/mcp/copilot-mcp-config.json)
 shows both alongside the ADRP servers for `~/.copilot/mcp-config.json`.
