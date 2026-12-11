@@ -12,9 +12,9 @@ key vault; the app package holds only the registration ID.
 
 ## Prerequisites
 
-- An `adrp serve` endpoint reachable over HTTPS, for example the Azure Container
-  Apps deployment in [`docs/PLATFORMS.md`](../../docs/PLATFORMS.md#azure-container-apps),
-  with `ADRP_SERVE_API_KEY` set.
+- An `adrp serve` endpoint reachable over HTTPS with an API key, for example
+  from `cd ../azure && azd up` ([`deploy/azure`](../azure/README.md)), which
+  also sets this agent's URL and key.
 - A Microsoft 365 tenant with Microsoft 365 Copilot and custom app upload
   allowed.
 - The Microsoft 365 Agents Toolkit CLI: `npm install -g @microsoft/m365agentstoolkit-cli`.
@@ -23,6 +23,7 @@ key vault; the app package holds only the registration ID.
 
 ```bash
 cd deploy/m365-agent
+# Skip both if deploy/azure set them: the URL in env/.env.dev, the key in env/.env.dev.user.
 # env/.env.dev: ADRP_MCP_URL=https://<host>/mcp
 umask 077; echo "SECRET_ADRP_MCP_API_KEY=<api key>" > env/.env.dev.user
 atk auth login m365 --tenant <tenant id>

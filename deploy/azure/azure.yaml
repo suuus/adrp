@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+# One command for the ADRP reference deployment on Azure Container Apps:
+#
+#   cd deploy/azure && azd up
+#
+# Provisions Log Analytics, a container registry, a user-assigned identity with
+# AcrPull, a Container Apps environment and the `adrp` app, then builds the
+# repository's Dockerfile in the registry and deploys it. The app serves MCP on
+# /mcp (Microsoft 365 Copilot, Copilot Studio, GitHub Copilot, the Agent 365
+# Tooling Gateway) and the invocations protocol on /invocations, behind an API
+# key that azd generates on first run (or ADRP_SERVE_API_KEY, if set).
+#
+# After deploy, the hook writes the MCP URL to deploy/m365-agent/env/.env.dev
+# and the key to .env.dev.user. Set ADRP_PROVISION_M365_AGENT=true to
+# also run `atk provision` for the Microsoft 365 Copilot agent.
+name: adrp-reference
+metadata:
+  template: adrp-reference@0.4.2
+infra:
+  provider: bicep
+  path: infra
+services:
+  adrp:
+    project: ../..
+    host: containerapp
+    language: docker
+    docker:
+      path: deploy/azure/Dockerfile
+      remoteBuild: true
+hooks:
+  postdeploy:
+    posix:
+      shell: sh
+      run: ./hooks/postdeploy.sh
+    windows:
+      shell: pwsh
+      run: ./hooks/postdeploy.ps1

@@ -215,6 +215,10 @@ escalates to `ALWAYS_ASK`.
 - [Ape Decision Record Profile 1.0](docs/STANDARD.md) - normative profile.
 - [Federated Intent](docs/FEDERATION.md) - many authorities, one rule of law:
   meta-spine registry, standing, enumerated supremacy, silencing, precedent.
+- [Reference architecture](docs/REFERENCE_ARCHITECTURE.md) - one rule of law
+  from Microsoft 365 to GitHub Copilot: decisions in SharePoint, one
+  resolution service on Azure (`cd deploy/azure && azd up`), every agent
+  surface, and evidence that answers were honoured.
 - [Federated Intent on Microsoft 365 and Foundry](docs/PLATFORMS.md) - pull
   from SharePoint, discover with Work IQ or the M365 SharePoint MCP server,
   serve resolution to Foundry, Copilot Studio and M365 Copilot, and ratify

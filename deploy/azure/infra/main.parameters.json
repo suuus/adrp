@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": { "value": "${AZURE_ENV_NAME}" },
+    "location": { "value": "${AZURE_LOCATION}" },
+    "adrpApiKey": { "value": "${ADRP_SERVE_API_KEY}" },
+    "adrpExists": { "value": "${SERVICE_ADRP_RESOURCE_EXISTS=false}" },
+    "pullEvery": { "value": "${ADRP_PULL_EVERY=}" },
+    "pullDestination": { "value": "${ADRP_PULL_DESTINATION=}" },
+    "pullConfirmScope": { "value": "${ADRP_PULL_CONFIRM_SCOPE=}" },
+    "pullAcceptAuthority": { "value": "${ADRP_PULL_ACCEPT_AUTHORITY=}" },
+    "pullAcceptanceBasis": { "value": "${ADRP_PULL_ACCEPTANCE_BASIS=}" },
+    "pullAcceptedBy": { "value": "${ADRP_PULL_ACCEPTED_BY=}" },
+    "graphClientId": { "value": "${ADRP_GRAPH_CLIENT_ID=}" },
+    "graphTenantId": { "value": "${ADRP_GRAPH_TENANT_ID=}" },
+    "graphClientSecret": { "value": "${ADRP_GRAPH_CLIENT_SECRET=}" },
+    "otlpEndpoint": { "value": "${OTEL_EXPORTER_OTLP_ENDPOINT=}" }
+  }
+}

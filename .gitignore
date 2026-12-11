@@ -8,3 +8,7 @@ __pycache__/
 build/
 dist/
 
+
+# azd environments and local agent secrets
+.azure/
+.env.*.user

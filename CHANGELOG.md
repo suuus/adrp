@@ -2,10 +2,16 @@
 
 All notable changes to ADRP will be documented here.
 
-## Unreleased
+## 0.4.2 - 2026-12-11
 
 ### Added
 
+- `deploy/azure`: one `azd up` deploys `adrp serve` to Azure Container Apps
+  with a registry, user-assigned identity, Log Analytics and a generated API
+  key, checks that it answers, and writes the MCP URL and key for the
+  Microsoft 365 Copilot agent (optionally provisioning it).
+- `docs/REFERENCE_ARCHITECTURE.md`: the reference architecture from Microsoft
+  365 to GitHub Copilot, with a surface-by-surface table.
 - `serve` reads its pull options from `ADRP_PULL_*` environment variables, for
   hosts such as Foundry that take no command-line arguments, and logs source
   errors from background pulls.

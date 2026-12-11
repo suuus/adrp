@@ -3,7 +3,8 @@
 [Federated Intent](FEDERATION.md) defines the rules: one meta-spine registry,
 many authorities, standing, enumerated supremacy, and separation of powers.
 This guide connects those rules to the platforms where organisational Intent
-actually lives.
+actually lives. For the end-to-end picture, see the
+[reference architecture](REFERENCE_ARCHITECTURE.md).
 
 | Need | ADRP capability | Platform |
 | --- | --- | --- |
@@ -309,8 +310,11 @@ set with `azd env set`), never in the Dockerfile.
 
 Foundry routes only the invocations protocol to a hosted agent, so Microsoft
 365 Copilot and Copilot Studio, which speak MCP, need `/mcp` on a public HTTPS
-endpoint. Deploy the same image to Container Apps; one image built for Foundry
-serves both:
+endpoint. [`deploy/azure`](../deploy/azure/README.md) does the whole
+deployment with one `azd up`: registry, managed identity, Log Analytics,
+Container Apps and a generated API key, and it hands the MCP URL to the
+Microsoft 365 Copilot agent. To deploy an image you already built for Foundry
+by hand instead:
 
 ```bash
 az containerapp env create -g <rg> -n <env> -l <region>
