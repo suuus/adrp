@@ -20,7 +20,9 @@ metadata:
      decision documents about the topic.
    - **M365 SharePoint MCP** (`mcp_SharePointRemoteServer`): list the files
      in the registered decision libraries, or search the site.
-   If neither is configured, ask the user for URLs; do not guess.
+   If neither is configured, ask the user for URLs; do not guess. If Work IQ
+   returns 403 or reports no billing policy, the tenant has not enabled Work
+   IQ pay-as-you-go billing; use the SharePoint MCP server instead.
 3. Save the hits as JSON (`[{"webUrl" or "url", "name" or "title"}]`) or pass
    each URL with `--candidate`, then run:
    `adrp discover --registry <decision paths> --candidates-file hits.json`.

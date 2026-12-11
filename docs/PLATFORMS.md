@@ -370,6 +370,16 @@ The same flows have also run against a real Microsoft 365 tenant (OneDrive
 folders as registered sources) and a real Key Vault key: publish, discover,
 pull with standing, conflict detection, Entra identity with a ratifier group,
 Key Vault signatures, tamper detection, `serve --pull-every`, and MCP over HTTP
-and stdio. Purview labelling reached Graph, but no label had been published in
-that tenant. When a label call fails after upload, `publish` reports the
-uploaded URL so the label can be applied by hand.
+and stdio. Purview labelling reached Graph before any label existed in that
+tenant; when a label call fails after upload, `publish` reports the uploaded
+URL so the label can be applied by hand. The record label was then created and
+published with Security & Compliance PowerShell (`New-ComplianceTag
+-IsRecordLabel`, `New-RetentionCompliancePolicy`, `New-RetentionComplianceRule
+-PublishComplianceTag`, from a session opened with `Connect-IPPSSession
+-EnableSearchOnlySession`). Label policies take up to a day to distribute
+before Graph can apply the label.
+
+Microsoft 365 SharePoint MCP discovery ran against the Agent 365 remote server
+with a token for its own app (`Tools.ListInvoke.All`). Work IQ authenticated
+but returned 403 until the tenant has a Work IQ billing policy. The container
+image was built and probed with Docker (readiness, MCP and invocations).

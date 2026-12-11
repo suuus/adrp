@@ -216,7 +216,8 @@ escalates to `ALWAYS_ASK`.
 - [Federated Intent on Microsoft 365 and Foundry](docs/PLATFORMS.md) - pull
   from SharePoint, discover with Work IQ or the M365 SharePoint MCP server,
   serve resolution to Foundry, Copilot Studio and M365 Copilot, and ratify
-  with Entra, Key Vault and Purview.
+  with Entra, Key Vault and Purview (`pull` requires the record label when the
+  policy sets one). Tested against a real Microsoft 365 tenant.
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
 - [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).
 - [Agent integration](docs/AGENT_INTEGRATION.md) - how agents and skills use the

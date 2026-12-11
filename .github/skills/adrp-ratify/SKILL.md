@@ -42,6 +42,8 @@ proposing domain, is not a decider or the owner, and that `expires_at` is set.
   `--confirmed-by` must be the signed-in Entra user. Offer
   `adrp publish --target <vNNN.json> --registry <paths>` afterwards to upload
   the record to the authority's registered library with its retention label.
+  When the policy sets `record_label`, `adrp pull` rejects governed records
+  from SharePoint that lack that label, so publish rather than upload by hand.
 - **Revise:** change only the mutable draft, then repeat validation and review.
 - **Stop:** write no ratified artifact.
 
