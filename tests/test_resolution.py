@@ -82,6 +82,13 @@ class ResolutionTest(unittest.TestCase):
             self.assertEqual(payload["summary"]["active_records"], 1)
             self.assertEqual(payload["active"][0]["decision_id"], "ADR-0001")
 
+            unmatched = self.run_cli(
+                "resolve", str(active), "--scope", "all decisions", "--as-of", "2026-10-01T12:00:00Z"
+            )
+            excluded = json.loads(unmatched.stdout)["excluded"][0]
+            self.assertEqual(excluded["reasons"], ["scope does not match"])
+            self.assertEqual(excluded["scope"], payload["active"][0]["scope"])
+            self.assertEqual(excluded["title"], payload["active"][0]["title"])
             autonomy = self.run_cli(
                 "autonomy",
                 str(active),

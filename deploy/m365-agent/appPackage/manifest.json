@@ -1,0 +1,40 @@
+{
+    "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
+    "manifestVersion": "1.30",
+    "version": "1.0.0",
+    "id": "${{TEAMS_APP_ID}}",
+    "developer": {
+        "name": "Agentile",
+        "websiteUrl": "https://agentile.org",
+        "privacyUrl": "https://agentile.org",
+        "termsOfUseUrl": "https://agentile.org"
+    },
+    "icons": {
+        "color": "color.png",
+        "outline": "outline.png"
+    },
+    "name": {
+        "short": "ADRP Intent",
+        "full": "ADRP Intent: may I do this?"
+    },
+    "description": {
+        "short": "Checks ratified decisions before you or an agent act.",
+        "full": "Asks the ADRP decision service whether an action is allowed in a scope. Answers NEVER, ALWAYS_ASK, PROCEED or UNRESOLVED from ratified decision records kept in SharePoint and OneDrive, and cites the records behind the answer."
+    },
+    "accentColor": "#1F3A5F",
+    "supportsChannelFeatures": "tier1",
+    "composeExtensions": [],
+    "copilotAgents": {
+        "declarativeAgents": [
+            {
+                "id": "declarativeAgent",
+                "file": "declarativeAgent.json"
+            }
+        ]
+    },
+    "permissions": [
+        "identity",
+        "messageTeamMembers"
+    ],
+    "validDomains": []
+}

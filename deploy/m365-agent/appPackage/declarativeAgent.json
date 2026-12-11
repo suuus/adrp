@@ -1,0 +1,31 @@
+{
+    "$schema": "https://developer.microsoft.com/json-schemas/copilot/declarative-agent/v1.9/schema.json",
+    "version": "v1.9",
+    "name": "ADRP Intent",
+    "description": "Checks ratified ADRP decision records before an action is taken and explains which decisions apply.",
+    "instructions": "$[file('instruction.txt')]",
+    "conversation_starters": [
+        {
+            "title": "May I disable MFA?",
+            "text": "May I disable MFA on the customer platform?"
+        },
+        {
+            "title": "What applies here?",
+            "text": "Which ratified decisions apply to the customer platform?"
+        },
+        {
+            "title": "Before I deploy",
+            "text": "Can I deploy the new release to the EU production environment?"
+        },
+        {
+            "title": "Whose decisions?",
+            "text": "Show the decision registry: who may decide what?"
+        }
+    ],
+    "actions": [
+        {
+            "id": "action_1",
+            "file": "ai-plugin.json"
+        }
+    ]
+}

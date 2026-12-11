@@ -14,6 +14,11 @@ All notable changes to ADRP will be documented here.
   identity's federated assertion or, where federation is impossible,
   `ADRP_GRAPH_CLIENT_SECRET`. Verified from a Foundry hosted agent pulling
   OneDrive records in another tenant.
+- `deploy/m365-agent`: a declarative agent for Microsoft 365 Copilot whose
+  action is the ADRP MCP server, authenticated with the server's API key.
+  Verified in Microsoft 365 Copilot against the server on Azure Container Apps.
+- `resolve` lists each excluded record's `title` and `scope`, so a caller
+  that guessed the wrong scope can see which scopes exist.
 
 ### Changed
 

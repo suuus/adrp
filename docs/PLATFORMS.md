@@ -302,26 +302,39 @@ set with `azd env set`), never in the Dockerfile.
 
 ### Azure Container Apps
 
-For a plain MCP endpoint, deploy the same image to Container Apps:
+Foundry routes only the invocations protocol to a hosted agent, so Microsoft
+365 Copilot and Copilot Studio, which speak MCP, need `/mcp` on a public HTTPS
+endpoint. Deploy the same image to Container Apps; one image built for Foundry
+serves both:
 
 ```bash
-az containerapp up --name adrp-intent --resource-group <rg> \
-  --source . --ingress external --target-port 8088 \
-  --env-vars ADRP_SERVE_API_KEY=secretref:adrp-key
+az containerapp env create -g <rg> -n <env> -l <region>
+az containerapp create -g <rg> -n adrp-mcp --environment <env> \
+  --image <registry>.azurecr.io/<image>:<tag> \
+  --registry-server <registry>.azurecr.io --registry-identity system \
+  --ingress external --target-port 8088 --min-replicas 1 --max-replicas 1 \
+  --secrets api-key=<key> graph-secret=<client secret> \
+  --env-vars ADRP_SERVE_API_KEY=secretref:api-key \
+             ADRP_GRAPH_CLIENT_SECRET=secretref:graph-secret
 ```
 
-Create the `adrp-key` secret first with `az containerapp secret set`.
-Prefer Container Apps built-in authentication (Easy Auth with Entra ID) in
-front of `/mcp`; use the API key only when the client cannot present an Entra
-token.
+Keep at least one replica running so the background pull stays current and
+calls avoid a cold start. If the
+first revision fails with "unable to pull image using Managed identity", the
+new `AcrPull` assignment has not propagated yet; wait a minute and rerun
+`az containerapp update` with the same image. The server takes the key as
+`x-api-key` or `Authorization: Bearer`. Prefer Container Apps built-in
+authentication (Easy Auth with Entra ID) when callers are in the same tenant
+and can present an Entra token.
 
 ### Copilot Studio and Microsoft 365 Copilot
 
+- **Microsoft 365 Copilot**: [`deploy/m365-agent`](../deploy/m365-agent/README.md)
+  is a declarative agent whose action is the ADRP MCP server. `atk provision`
+  stores the API key in the Teams Developer Portal key vault and makes the
+  agent available in Microsoft 365 Copilot, Teams and Outlook.
 - **Copilot Studio**: add a tool of type *Model Context Protocol*, point it at
   `https://<host>/mcp`, and choose API key or OAuth to match the deployment.
-- **Microsoft 365 Copilot**: build the agent in Copilot Studio (above) or as a
-  declarative agent whose action is the ADRP MCP server, then publish it to
-  Microsoft 365.
 - **GitHub Copilot**: use `adrp mcp` locally, or the remote `/mcp` URL, as in
   [`deploy/mcp/copilot-mcp-config.json`](../deploy/mcp/copilot-mcp-config.json).
 

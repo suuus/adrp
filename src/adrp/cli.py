@@ -1531,6 +1531,8 @@ def resolve_records(
                 {
                     "decision_id": entry["decision_id"],
                     "record_id": entry["record_id"],
+                    "title": entry["title"],
+                    "scope": entry["scope"],
                     "path": entry["path"],
                     "reasons": reasons,
                 }
