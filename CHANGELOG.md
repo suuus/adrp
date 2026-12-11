@@ -11,6 +11,12 @@ All notable changes to ADRP will be documented here.
   that label is rejected, so only records published through `adrp publish` (or
   labelled by a records manager) are imported.
 
+### Changed
+
+- The container image no longer runs `pip install`: it copies the
+  standard-library package and runs `python -m adrp`, so it builds without
+  network access. Verified with Docker: readiness, MCP and invocations.
+
 ### Fixed
 
 - `adrp serve` closes the connection after an early 400, 401 or 404, so an

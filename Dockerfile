@@ -9,11 +9,13 @@ ENV PYTHONNOUSERSITE=1 \
     ADRP_DECISIONS=/decisions
 
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
-COPY src ./src
-COPY schemas ./schemas
-RUN pip install --no-cache-dir . && useradd --uid 10001 --create-home adrp && mkdir -p /decisions && chown adrp /decisions
+# ADRP uses only the standard library, so the image needs no package index
+# and builds without network access.
+COPY LICENSE ./
+COPY src/adrp ./adrp
+RUN useradd --uid 10001 --create-home adrp && mkdir -p /decisions && chown adrp /decisions
 
+ENV PYTHONPATH=/app
 USER adrp
 EXPOSE 8088
-ENTRYPOINT ["adrp", "serve", "--host", "0.0.0.0", "--port", "8088"]
+ENTRYPOINT ["python", "-m", "adrp", "serve", "--host", "0.0.0.0", "--port", "8088"]

@@ -223,7 +223,9 @@ sequenceDiagram
 ### Microsoft Foundry hosted agent
 
 The [`Dockerfile`](../Dockerfile) builds the service for port 8088 with
-`PYTHONNOUSERSITE=1`, as hosted agents require.
+`PYTHONNOUSERSITE=1`, as hosted agents require. ADRP has no third-party
+dependencies, so the image copies the package and runs `python -m adrp`. The
+build needs no package index and runs as a non-root user.
 [`deploy/foundry/azure.yaml`](../deploy/foundry/azure.yaml) declares it as an
 `azure.ai.agent` service of kind `hosted` with the `invocations` protocol.
 Foundry terminates TLS and authenticates callers. Hosted agents are in
