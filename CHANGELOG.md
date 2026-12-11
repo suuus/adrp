@@ -2,7 +2,7 @@
 
 All notable changes to ADRP will be documented here.
 
-## Unreleased
+## 0.4.1 - 2026-12-11
 
 ### Added
 
