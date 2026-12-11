@@ -36,6 +36,6 @@ raise `version` in `appPackage/manifest.json` and provision again; Microsoft 365
 rejects a republish with the same version. Run `atk publish --env dev`
 to submit it to the organisation's catalogue for admin approval.
 
-The agent works anywhere Microsoft 365 Copilot runs declarative agents,
-including Teams and Outlook. Copilot Studio can use the same endpoint directly
+The agent runs wherever Microsoft 365 Copilot runs declarative agents; it was
+verified in Microsoft 365 Copilot chat. Copilot Studio can use the same endpoint directly
 as a Model Context Protocol tool.

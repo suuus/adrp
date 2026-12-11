@@ -217,7 +217,10 @@ escalates to `ALWAYS_ASK`.
   from SharePoint, discover with Work IQ or the M365 SharePoint MCP server,
   serve resolution to Foundry, Copilot Studio and M365 Copilot, and ratify
   with Entra, Key Vault and Purview (`pull` requires the record label when the
-  policy sets one). Tested against a real Microsoft 365 tenant.
+  policy sets one). Tested against a real Microsoft 365 tenant, including a
+  Foundry hosted agent and a Microsoft 365 Copilot agent
+  ([`deploy/m365-agent`](deploy/m365-agent/README.md)) that both answer from
+  records pulled live from OneDrive.
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
 - [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).
 - [Agent integration](docs/AGENT_INTEGRATION.md) - how agents and skills use the

@@ -332,7 +332,7 @@ and can present an Entra token.
 - **Microsoft 365 Copilot**: [`deploy/m365-agent`](../deploy/m365-agent/README.md)
   is a declarative agent whose action is the ADRP MCP server. `atk provision`
   stores the API key in the Teams Developer Portal key vault and makes the
-  agent available in Microsoft 365 Copilot, Teams and Outlook.
+  agent available in Microsoft 365 Copilot.
 - **Copilot Studio**: add a tool of type *Model Context Protocol*, point it at
   `https://<host>/mcp`, and choose API key or OAuth to match the deployment.
 - **GitHub Copilot**: use `adrp mcp` locally, or the remote `/mcp` URL, as in
@@ -469,3 +469,11 @@ Microsoft 365 SharePoint MCP discovery ran against the Agent 365 remote server
 with a token for its own app (`Tools.ListInvoke.All`). Work IQ authenticated
 but returned 403 until the tenant has a Work IQ billing policy. The container
 image was built and probed with Docker (readiness, MCP and invocations).
+
+The same image then served both hosted surfaces from records pulled live from
+OneDrive in the records tenant: the Foundry hosted agent over invocations, and
+Container Apps over MCP for the [Microsoft 365 Copilot agent](../deploy/m365-agent/README.md).
+In Microsoft 365 Copilot the agent connected with the vault-stored key, listed
+the tools, answered "May I disable MFA on the customer platform?" with `NEVER`
+citing SEC-001 and SEC-010, and declined to quote statements it had not
+retrieved.
