@@ -45,6 +45,7 @@ Set these with `azd env set` before `azd up` (or rerun `azd provision`):
 | `ADRP_GRAPH_CLIENT_SECRET` | Client secret for that app, only where federation is impossible. Stored as a Container Apps secret. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Send `execute_tool` spans to an OpenTelemetry collector. |
 | `ADRP_ACS_POLICIES` | Serve Agent Control Specification policies from a tool map in [`policy-engines`](policy-engines/README.md), for example `/policy-engines/acs.json`. |
+| `ADRP_AUTHZEN_ROUTES` | Map API gateway routes to governed actions for AuthZEN gateway PEPs, for example `/policy-engines/authzen-routes.json`. |
 | `ADRP_PROVISION_M365_AGENT` | `true` runs `atk provision` for the Microsoft 365 Copilot agent after deploy. |
 
 The image holds no decisions, so a fresh deployment answers UNRESOLVED to

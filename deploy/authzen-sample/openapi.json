@@ -1,0 +1,9 @@
+{
+  "openapi": "3.0.4",
+  "info": {"title": "Identity admin API (sample)", "version": "1.0.0"},
+  "paths": {
+    "/users/{userId}/mfa": {"delete": {"summary": "Disable MFA for a user", "responses": {"200": {"description": "Disabled"}}}},
+    "/users/{userId}/password-reset": {"post": {"summary": "Reset a user's password", "responses": {"200": {"description": "Reset"}}}},
+    "/users/{userId}/sign-ins": {"get": {"summary": "Read a user's sign-in log", "responses": {"200": {"description": "Sign-ins"}}}}
+  }
+}

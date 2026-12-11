@@ -137,6 +137,7 @@ def make_handler(
     ready: Callable[[], tuple[bool, str]] | None = None,
     check: Callable[..., dict[str, Any]] | None = None,
     acs: Any = None,
+    routes: dict[str, tuple[str, str]] | None = None,
 ):
     from adrp import engines
 
@@ -235,7 +236,7 @@ def make_handler(
                 request_id = self.headers.get("X-Request-ID")
                 echo = {"X-Request-ID": request_id[:200]} if request_id else {}
                 try:
-                    self.send(200, engines.authzen(check, path, body), echo)
+                    self.send(200, engines.authzen(check, path, body, routes), echo)
                 except engines.EngineError as exc:
                     self.send(400, {"error": str(exc)}, echo)
                 except Exception as exc:
@@ -282,9 +283,10 @@ def serve_http(
     ready: Callable[[], tuple[bool, str]] | None = None,
     check: Callable[..., dict[str, Any]] | None = None,
     acs: Any = None,
+    routes: dict[str, tuple[str, str]] | None = None,
 ) -> None:
     api_key = os.environ.get("ADRP_SERVE_API_KEY") or None
-    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key, ready, check, acs))
+    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key, ready, check, acs, routes))
 
     def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()

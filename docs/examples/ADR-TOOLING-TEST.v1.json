@@ -1,0 +1,164 @@
+{
+  "schema_version": "ape-decision-record/v1",
+  "decision_id": "ADR-TOOLING-TEST",
+  "record_id": "35fa14e7-15b0-4667-bd85-fa3f28faf1fc",
+  "record_version": 1,
+  "status": "draft",
+  "title": "Create a synthetic ADRP draft for tooling tests",
+  "decision_statement": "Create a synthetic ADRP draft solely to test ADRP validation and fingerprinting without establishing operational policy.",
+  "context": {
+    "problem": "A distinct ADRP record is needed for testing ADRP writing, validation, and fingerprinting.",
+    "scope": [
+      "ADRP tooling tests in this repository"
+    ],
+    "stakeholders": [],
+    "concerns": [
+      "test coverage",
+      "avoiding accidental operational authority"
+    ]
+  },
+  "drivers": [
+    {
+      "name": "Tooling test record",
+      "category": "other",
+      "criterion": "Provide a distinct draft that can be validated and fingerprinted without representing active policy.",
+      "source_refs": [
+        "src-current-user-request"
+      ]
+    }
+  ],
+  "alternatives": [
+    {
+      "id": "synthetic-test-draft",
+      "title": "Create a synthetic test draft",
+      "description": "Create a distinct draft ADRP record solely for tooling tests.",
+      "benefits": [],
+      "drawbacks": [],
+      "rejection_reason": null
+    }
+  ],
+  "selected_alternative": "synthetic-test-draft",
+  "rationale": "The user explicitly requested an ADR record for testing purposes and approved this test-only candidate.",
+  "tradeoffs": {
+    "security": {
+      "impact": "unknown",
+      "summary": "No security trade-off evidence was supplied.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    },
+    "cost": {
+      "impact": "unknown",
+      "summary": "No cost trade-off evidence was supplied.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    },
+    "compliance": {
+      "impact": "unknown",
+      "summary": "No compliance trade-off evidence was supplied.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    },
+    "operations": {
+      "impact": "unknown",
+      "summary": "No operational trade-off evidence was supplied.",
+      "evidence_refs": [],
+      "accepted_risks": []
+    }
+  },
+  "authority": {
+    "authority_status": "unknown",
+    "decision_owner": null,
+    "deciders": [],
+    "approvers": [],
+    "delegation_ref": null
+  },
+  "provenance": {
+    "sources": [
+      {
+        "id": "src-current-user-request",
+        "uri": "unknown",
+        "title": "User input: \"write an adr record for testing purposes\"",
+        "authority_status": "user-confirmed",
+        "digest": null
+      }
+    ],
+    "activities": [
+      {
+        "id": "activity-generate-test-draft",
+        "type": "generation",
+        "timestamp": "2026-10-02T00:21:27.341+02:00",
+        "used": [
+          "src-current-user-request"
+        ],
+        "associated_agents": [
+          "agent-copilot-cli"
+        ]
+      }
+    ],
+    "agents": [
+      {
+        "id": "agent-copilot-cli",
+        "type": "software-agent",
+        "name": "GitHub Copilot CLI",
+        "role": "decision draft generator",
+        "acted_on_behalf_of": null
+      }
+    ]
+  },
+  "lifecycle": {
+    "created_at": "2026-10-02T00:21:27.341+02:00",
+    "effective_at": null,
+    "review_by": null,
+    "expires_at": null,
+    "review_triggers": []
+  },
+  "consequences": {
+    "positive": [
+      "Provides a distinct ADRP draft for validation and fingerprinting tests"
+    ],
+    "negative": [
+      "The synthetic record could be mistaken for operational policy if its draft status and scope are ignored"
+    ],
+    "risks": [
+      "Consumers may misinterpret a test fixture as an active decision"
+    ],
+    "actions": []
+  },
+  "implementation": {
+    "policy_refs": [],
+    "artifact_refs": [],
+    "evidence_refs": []
+  },
+  "relationships": {
+    "revises": null,
+    "supersedes": null,
+    "invalidates": null,
+    "implements": [],
+    "depends_on": []
+  },
+  "autonomy": {
+    "proceed": [
+      "Run read-only validation and fingerprinting against this draft"
+    ],
+    "always_ask": [
+      "Ratify this draft",
+      "Use this draft as operational policy"
+    ],
+    "never": [
+      "Represent this draft as an active or ratified decision"
+    ]
+  },
+  "gaps": [
+    "Source location was not supplied",
+    "Decision authority was not supplied",
+    "Decision owner, deciders, and approvers were not supplied",
+    "Stakeholders were not supplied",
+    "No alternatives beyond the selected test draft were supplied",
+    "Security, cost, compliance, and operational trade-off evidence was not supplied",
+    "Lifecycle review and expiry information was not supplied",
+    "Review triggers were not supplied",
+    "Implementation and evidence references were not supplied",
+    "Relationships and dependencies were not supplied"
+  ],
+  "ratification": null
+}

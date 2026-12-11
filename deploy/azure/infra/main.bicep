@@ -56,6 +56,9 @@ param otlpEndpoint string = ''
 @description('Path in the image of an Agent Control Specification tool map, such as /policy-engines/acs.json')
 param acsPolicies string = ''
 
+@description('Path in the image of an AuthZEN gateway route map, such as /policy-engines/authzen-routes.json')
+param authzenRoutes string = ''
+
 var tags = { 'azd-env-name': environmentName }
 
 resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
@@ -84,6 +87,7 @@ module resources 'resources.bicep' = {
     graphClientSecret: graphClientSecret
     otlpEndpoint: otlpEndpoint
     acsPolicies: acsPolicies
+    authzenRoutes: authzenRoutes
   }
 }
 

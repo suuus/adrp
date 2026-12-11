@@ -614,6 +614,7 @@ Point the clients at a fake endpoint:
 | `ADRP_LOGIN_BASE` | Entra login host (default `https://login.microsoftonline.com`); for sovereign clouds and tests. |
 | `ADRP_SERVE_API_KEY` | API key required by `serve`. |
 | `ADRP_ACS_POLICIES` | Tool-to-action map; `serve` then issues Agent Control Specification remote policies. |
+| `ADRP_AUTHZEN_ROUTES` | API gateway route map for AuthZEN enforcement points. |
 | `ADRP_PUBLIC_URL` | Base URL for AuthZEN discovery when a proxy hides `Host` and `X-Forwarded-Proto`. |
 | `ADRP_LEDGER` | JSONL file for `adrp-guard-event/v1` events from `serve`, `mcp` and `guard`. |
 | `ADRP_TELEMETRY_STDERR` | `0` stops `serve` writing `adrp event:` lines to stderr; `1` turns them on for `mcp`. |

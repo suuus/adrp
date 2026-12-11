@@ -90,11 +90,43 @@ def _merge(defaults: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     return {key: item.get(key, defaults.get(key)) for key in ("subject", "action", "resource", "context")}
 
 
-def authzen_one(check: Check, request: dict[str, Any]) -> dict[str, Any]:
+def load_authzen_routes(path: str | Path) -> dict[str, tuple[str, str]]:
+    """Read the gateway route map: {"scope": ..., "routes": {"DELETE /users/{userId}/mfa": "Disable MFA"}}.
+
+    API gateways send the HTTP method as `action.name` and the route template as
+    `resource.id`. The map names the governed action each route performs, as text
+    or as {"action": ..., "scope": ...}.
+    """
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise EngineError(f"cannot read AuthZEN route map {path}: {exc}") from exc
+    routes = value.get("routes") if isinstance(value, dict) else None
+    if not isinstance(routes, dict) or not routes:
+        raise EngineError("AuthZEN route map needs a non-empty 'routes' object")
+    result: dict[str, tuple[str, str]] = {}
+    for key, target in routes.items():
+        method, _, route = key.partition(" ")
+        if not method.isalpha() or not route.startswith("/"):
+            raise EngineError(f"route {key!r} must look like 'METHOD /path/{{param}}'")
+        if isinstance(target, str):
+            target = {"action": target}
+        if not isinstance(target, dict):
+            raise EngineError(f"route {key} must map to an action or {{action, scope}}")
+        result[f"{method.upper()} {route}"] = (
+            _text(target.get("action"), f"route {key} action"),
+            _text(target.get("scope", value.get("scope")), f"route {key} scope (or the map's scope)"),
+        )
+    return result
+
+
+def authzen_one(check: Check, request: dict[str, Any], routes: dict[str, tuple[str, str]] | None = None) -> dict[str, Any]:
     """Map one AuthZEN request to an ADRP autonomy answer.
 
     `action.name` is the action in plain words. The scope is
-    `resource.properties.scope`, else `resource.id`.
+    `resource.properties.scope`, else `resource.id`. With a route map, a request
+    whose `action.name` and `resource.id` form a mapped "METHOD /route" asks
+    about the governed action that route performs instead.
     """
     subject, action, resource = request.get("subject"), request.get("action"), request.get("resource")
     for label, value in (("subject", subject), ("action", action), ("resource", resource)):
@@ -102,23 +134,30 @@ def authzen_one(check: Check, request: dict[str, Any]) -> dict[str, Any]:
             raise EngineError(f"{label} must be an object")
     name = _text(action.get("name"), "action.name")
     properties = resource.get("properties") if isinstance(resource.get("properties"), dict) else {}
-    scope = _text(properties.get("scope", resource.get("id")), "resource.properties.scope or resource.id")
+    route = f"{name.upper()} {resource.get('id')}"
+    if routes and route in routes:
+        name, scope = routes[route]
+    else:
+        route = None
+        scope = _text(properties.get("scope", resource.get("id")), "resource.properties.scope or resource.id")
     actor = f"{subject.get('type', 'subject')}:{subject.get('id', '')}"
     answer = check(name, scope, via="authzen", actor=actor[:200])
     context = _outcome_context(answer)
+    if route:
+        context.update(route=route, action=name, scope=scope)
     reason = _reason(answer["outcome"], name, context["decisions"])
     context["reason_user"] = {"en": reason}
     return {"decision": answer["outcome"] == "PROCEED", "context": {"adrp": context}}
 
 
-def authzen(check: Check, path: str, body: Any) -> dict[str, Any]:
+def authzen(check: Check, path: str, body: Any, routes: dict[str, tuple[str, str]] | None = None) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise EngineError("request body must be a JSON object")
     if path == AUTHZEN_EVALUATION:
-        return authzen_one(check, body)
+        return authzen_one(check, body, routes)
     items = body.get("evaluations")
     if items is None:
-        return authzen_one(check, body)
+        return authzen_one(check, body, routes)
     if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
         raise EngineError("evaluations must be an array of objects")
     options = body.get("options") if isinstance(body.get("options"), dict) else {}
@@ -127,7 +166,7 @@ def authzen(check: Check, path: str, body: Any) -> dict[str, Any]:
         raise EngineError(f"options.evaluations_semantic must be one of {', '.join(SEMANTICS)}")
     results: list[dict[str, Any]] = []
     for item in items:
-        result = authzen_one(check, _merge(body, item))
+        result = authzen_one(check, _merge(body, item), routes)
         results.append(result)
         if (semantic == "deny_on_first_deny" and not result["decision"]) or (
             semantic == "permit_on_first_permit" and result["decision"]

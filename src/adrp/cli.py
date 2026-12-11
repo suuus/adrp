@@ -2780,18 +2780,20 @@ def serve_command(args: argparse.Namespace) -> int:
         return True, f"{len(decisions)} decision path(s)"
 
     recorder = telemetry.Recorder.from_env(ledger=args.ledger)
-    acs = None
-    if args.acs_policies:
-        from adrp import engines
+    from adrp import engines
 
-        try:
+    acs = routes = None
+    try:
+        if args.acs_policies:
             policies = engines.load_acs_policies(args.acs_policies)
-        except engines.EngineError as exc:
-            raise DecisionRecordError(str(exc)) from exc
-        acs = engines.AcsService(policies, lambda action, scope: evaluate_autonomy(decisions, scope, action, assessment_time(None)))
+            acs = engines.AcsService(policies, lambda action, scope: evaluate_autonomy(decisions, scope, action, assessment_time(None)))
+        if args.authzen_routes:
+            routes = engines.load_authzen_routes(args.authzen_routes)
+    except engines.EngineError as exc:
+        raise DecisionRecordError(str(exc)) from exc
     server.serve_http(
         service_tools(decisions, recorder), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready,
-        check=autonomy_checker(decisions, recorder), acs=acs,
+        check=autonomy_checker(decisions, recorder), acs=acs, routes=routes,
     )
     return 0
 
@@ -3375,6 +3377,8 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--ledger", help="also append guard events to this JSONL file; default $ADRP_LEDGER")
     serve.add_argument("--acs-policies", default=env("ADRP_ACS_POLICIES"),
                        help="tool-to-action map; serves ACS remote policies at /v1/tenants/{tenant}/policies/{policy}")
+    serve.add_argument("--authzen-routes", default=env("ADRP_AUTHZEN_ROUTES"),
+                       help="API gateway route map: 'METHOD /route' to governed action, for AuthZEN gateway PEPs")
     serve.set_defaults(handler=serve_command)
 
     acs_parser = commands.add_parser(

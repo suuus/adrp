@@ -1,0 +1,16 @@
+# The OpenID AuthZEN working group's Envoy ext_authz PEP, from its interop
+# repository at a pinned commit, plus adrp_pdp.go.
+FROM mcr.microsoft.com/oss/go/microsoft/golang:1.25 AS build
+ARG AUTHZEN_COMMIT=8144cbd897619aca827d0caa26def237914eab54
+WORKDIR /src
+RUN git init -q && git remote add origin https://github.com/openid/authzen \
+ && git fetch -q --depth 1 origin "$AUTHZEN_COMMIT" && git checkout -q FETCH_HEAD
+WORKDIR /src/interop/authzen-api-gateways/envoy-gateway/authzen-external-authorizer
+COPY adrp_pdp.go ./
+RUN CGO_ENABLED=0 GOEXPERIMENT=nosystemcrypto go build -o /external-pdp
+
+FROM mcr.microsoft.com/azurelinux/base/core:3.0
+COPY --from=build /external-pdp /external-pdp
+COPY openapi.json /openapi.json
+WORKDIR /
+ENTRYPOINT ["/external-pdp"]

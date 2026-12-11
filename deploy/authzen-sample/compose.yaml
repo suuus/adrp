@@ -1,0 +1,30 @@
+# Envoy + the OpenID AuthZEN interop ext_authz PEP in front of a sample API,
+# with ADRP as the decision point. Run through run.sh.
+services:
+  adrp:
+    profiles: [offline]
+    image: mcr.microsoft.com/azurelinux/base/python:3.12
+    volumes: ["../..:/adrp:ro"]
+    environment:
+      PIP_INDEX_URL: ${PIP_INDEX_URL}
+      ADRP_SERVE_API_KEY: ${ADRP_SERVE_API_KEY}
+    command: >
+      sh -euc 'python3 -m venv /venv && . /venv/bin/activate &&
+      pip install -q --disable-pip-version-check /adrp &&
+      python /adrp/deploy/authzen-sample/records.py /decisions &&
+      exec adrp serve --host 0.0.0.0 --decisions /decisions --authzen-routes /adrp/deploy/authzen-sample/routes.json'
+  authorizer:
+    build: {context: ., dockerfile: Dockerfile.authorizer}
+    environment:
+      ADRP_PDP_URL: ${ADRP_PDP_URL}
+      AUTHZEN_PDP_AUTH_CONFIG: ${AUTHZEN_PDP_AUTH_CONFIG}
+  api:
+    image: mcr.microsoft.com/azurelinux/base/python:3.12
+    volumes: ["./api.py:/api.py:ro"]
+    command: ["python3", "-u", "/api.py"]
+  gateway:
+    image: mcr.microsoft.com/oss/envoyproxy/envoy:v1.31.2
+    volumes: ["./envoy.yaml:/etc/envoy/envoy.yaml:ro"]
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    ports: ["127.0.0.1:9000:9000"]
+    depends_on: [authorizer, api]

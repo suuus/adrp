@@ -72,6 +72,33 @@ top-level `subject`, `action`, `resource` and `context`, and honours
 or `permit_on_first_permit`. `X-Request-ID` is echoed. A deny is `200` with
 `decision: false`; a malformed request is `400`.
 
+### API gateways
+
+Gateway enforcement points, such as those in the AuthZEN API gateway interop,
+send the HTTP method as `action.name` and the route template as `resource.id`.
+Tell ADRP which governed action each route performs:
+
+```json
+{
+  "scope": "customer platform",
+  "routes": {
+    "DELETE /users/{userId}/mfa": "Disable MFA",
+    "POST /users/{userId}/password-reset": "Reset a user's password",
+    "GET /users/{userId}/sign-ins": {"action": "Read sign-in logs", "scope": "identity"}
+  }
+}
+```
+
+```bash
+adrp serve --decisions .github/decisions --authzen-routes routes.json   # or ADRP_AUTHZEN_ROUTES
+```
+
+A mapped request is answered for its governed action, and the context adds the
+`route`, `action` and `scope` used. Other requests are answered as sent.
+[`deploy/authzen-sample`](../deploy/authzen-sample/README.md) runs Envoy with the
+AuthZEN working group's interop enforcement point against ADRP, offline or
+against a deployed service.
+
 Discovery at `/.well-known/authzen-configuration` is unauthenticated. Set
 `ADRP_PUBLIC_URL` when the service sits behind a proxy that does not forward
 `Host` and `X-Forwarded-Proto`.

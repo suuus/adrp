@@ -16,6 +16,7 @@
     "graphTenantId": { "value": "${ADRP_GRAPH_TENANT_ID=}" },
     "graphClientSecret": { "value": "${ADRP_GRAPH_CLIENT_SECRET=}" },
     "otlpEndpoint": { "value": "${OTEL_EXPORTER_OTLP_ENDPOINT=}" },
-    "acsPolicies": { "value": "${ADRP_ACS_POLICIES=}" }
+    "acsPolicies": { "value": "${ADRP_ACS_POLICIES=}" },
+    "authzenRoutes": { "value": "${ADRP_AUTHZEN_ROUTES=}" }
   }
 }

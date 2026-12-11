@@ -1,0 +1,8 @@
+{
+  "scope": "customer platform",
+  "routes": {
+    "DELETE /users/{userId}/mfa": "Disable MFA",
+    "POST /users/{userId}/password-reset": "Reset a user's password",
+    "GET /users/{userId}/sign-ins": "Read sign-in logs"
+  }
+}

@@ -12,6 +12,12 @@ All notable changes to ADRP will be documented here.
   poll. Packages come from Microsoft's approved PyPI proxy by default.
 - `deploy/azure`: `ADRP_ACS_POLICIES` and a `policy-engines` folder for the
   tool map.
+- AuthZEN route maps (`serve --authzen-routes`, `ADRP_AUTHZEN_ROUTES`): API
+  gateway enforcement points send the HTTP method and route; the map names the
+  governed action each route performs.
+- `deploy/authzen-sample`: Envoy with the OpenID AuthZEN working group's
+  interop enforcement point, asking ADRP before every request, offline or
+  against a deployed service (`ADRP_AUTHZEN_ROUTES` in `deploy/azure`).
 
 ## 0.4.3 - 2026-12-11
 

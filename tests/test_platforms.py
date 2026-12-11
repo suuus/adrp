@@ -593,6 +593,9 @@ class PlatformTest(unittest.TestCase):
         acs_map.write_text(json.dumps({"policies": [{"tenant_id": "contoso", "policy_id": "helpdesk", "scope": SCOPE, "tools": {
             "disable_mfa": "Disable MFA", "read_logs": "Read sign-in logs",
             "reset_password": {"action": "Reset a user's password"}, "delete_tenant": "Delete the tenant"}}]}))
+        routes = self.root / "routes.json"
+        routes.write_text(json.dumps({"scope": SCOPE, "routes": {"DELETE /users/{userId}/mfa": "Disable MFA",
+                                                                  "get /users/{userId}/sign-ins": {"action": "Read sign-in logs"}}}))
         envelope = self.ok("acs", "--decisions", str(self.decisions), "--policies", str(acs_map), "--tenant", "contoso", "--policy", "helpdesk")
         self.assertIn('tool_name_from: $.tool_call.name', envelope["manifest"])
         with socket.socket() as probe:
@@ -600,7 +603,7 @@ class PlatformTest(unittest.TestCase):
             port = probe.getsockname()[1]
         process = subprocess.Popen(
             [sys.executable, str(SCRIPT), "serve", "--decisions", str(self.decisions), "--port", str(port),
-             "--ledger", str(self.root / "serve.jsonl"), "--acs-policies", str(acs_map)],
+             "--ledger", str(self.root / "serve.jsonl"), "--acs-policies", str(acs_map), "--authzen-routes", str(routes)],
             cwd=ROOT, env={**os.environ, **self.azure.env(), "ADRP_SERVE_API_KEY": "secret"}, stderr=subprocess.DEVNULL,
         )
         self.addCleanup(process.kill)
@@ -646,6 +649,15 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual([item["context"]["adrp"]["outcome"] for item in batch], ["PROCEED", "ALWAYS_ASK"])
         self.assertTrue(batch[1]["context"]["adrp"]["approval_required"])
         self.assertEqual(call("/access/v1/evaluation", {"subject": {}, "resource": {"id": SCOPE}})[0], 400)
+        # API gateways send the HTTP method and the route template; the route map names the governed action.
+        def route(method: str, path: str) -> dict[str, Any]:
+            return json.loads(call("/access/v1/evaluation", {"subject": {"type": "identity", "id": "alice"}, "action": {"name": method},
+                                                            "resource": {"type": "route", "id": path, "properties": {"path": "/users/7/mfa"}}})[2])
+        mfa = route("DELETE", "/users/{userId}/mfa")
+        self.assertEqual((mfa["decision"], mfa["context"]["adrp"]["outcome"], mfa["context"]["adrp"]["route"]),
+                         (False, "NEVER", "DELETE /users/{userId}/mfa"))
+        self.assertTrue(route("GET", "/users/{userId}/sign-ins")["decision"])
+        self.assertEqual(route("POST", "/users")["context"]["adrp"]["outcome"], "UNRESOLVED")
 
         # ACS remote policy contract v1: strong ETag over the exact bytes, 304 without a body.
         path = "/v1/tenants/contoso/policies/helpdesk"
