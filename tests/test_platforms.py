@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -581,6 +582,112 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual([reply["id"] for reply in replies], [1, 9, 2])
         self.assertEqual(replies[1]["error"]["code"], -32602)
         self.assertEqual(replies[2]["result"]["structuredContent"]["summary"]["active_records"], 3)
+
+    def test_service_answers_authzen_and_serves_acs_policies(self) -> None:
+        self.constitution()
+        record = self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]),
+                            never=["Disable MFA"], proceed=["Read sign-in logs"])
+        record["autonomy"]["always_ask"] = ["Reset a user's password"]
+        self.assertEqual(self.ratify(record).returncode, 0)
+        acs_map = self.root / "acs.json"
+        acs_map.write_text(json.dumps({"policies": [{"tenant_id": "contoso", "policy_id": "helpdesk", "scope": SCOPE, "tools": {
+            "disable_mfa": "Disable MFA", "read_logs": "Read sign-in logs",
+            "reset_password": {"action": "Reset a user's password"}, "delete_tenant": "Delete the tenant"}}]}))
+        envelope = self.ok("acs", "--decisions", str(self.decisions), "--policies", str(acs_map), "--tenant", "contoso", "--policy", "helpdesk")
+        self.assertIn('tool_name_from: $.tool_call.name', envelope["manifest"])
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "serve", "--decisions", str(self.decisions), "--port", str(port),
+             "--ledger", str(self.root / "serve.jsonl"), "--acs-policies", str(acs_map)],
+            cwd=ROOT, env={**os.environ, **self.azure.env(), "ADRP_SERVE_API_KEY": "secret"}, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.kill)
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"{base}/liveness").close()
+                break
+            except OSError:
+                time.sleep(0.05)
+
+        def call(path: str, payload: Any = None, key: str | None = "secret", headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
+            request = urllib.request.Request(
+                f"{base}{path}", data=None if payload is None else json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {}), **(headers or {})},
+                method="GET" if payload is None else "POST",
+            )
+            try:
+                with urllib.request.urlopen(request) as response:
+                    return response.status, dict(response.headers), response.read()
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, dict(exc.headers), exc.read()
+
+        def ask(action: str, **extra: Any) -> dict[str, Any]:
+            return {"subject": {"type": "agent", "id": "helpdesk-bot"}, "action": {"name": action},
+                    "resource": {"type": "scope", "id": SCOPE}, **extra}
+
+        # AuthZEN 1.0: only PROCEED is true; the context says why and whether a human may lift it.
+        config = json.loads(call("/.well-known/authzen-configuration", key=None)[2])
+        self.assertEqual(config["access_evaluation_endpoint"], f"{base}/access/v1/evaluation")
+        self.assertEqual(call("/access/v1/evaluation", ask("Disable MFA"), key=None)[0], 401)
+        status, headers, body = call("/access/v1/evaluation", ask("Disable MFA"), headers={"X-Request-ID": "req-7"})
+        never = json.loads(body)
+        self.assertEqual((status, headers.get("X-Request-ID"), never["decision"]), (200, "req-7", False))
+        self.assertEqual((never["context"]["adrp"]["outcome"], never["context"]["adrp"]["decisions"]), ("NEVER", ["SEC-001"]))
+        self.assertFalse(never["context"]["adrp"]["approval_required"])
+        self.assertTrue(json.loads(call("/access/v1/evaluation", ask("Read sign-in logs"))[2])["decision"])
+        batch = json.loads(call("/access/v1/evaluations", {
+            **ask("ignored"), "evaluations": [{"action": {"name": "Read sign-in logs"}}, {"action": {"name": "Reset a user's password"}},
+                                              {"action": {"name": "Disable MFA"}}],
+            "options": {"evaluations_semantic": "deny_on_first_deny"}})[2])["evaluations"]
+        self.assertEqual([item["context"]["adrp"]["outcome"] for item in batch], ["PROCEED", "ALWAYS_ASK"])
+        self.assertTrue(batch[1]["context"]["adrp"]["approval_required"])
+        self.assertEqual(call("/access/v1/evaluation", {"subject": {}, "resource": {"id": SCOPE}})[0], 400)
+
+        # ACS remote policy contract v1: strong ETag over the exact bytes, 304 without a body.
+        path = "/v1/tenants/contoso/policies/helpdesk"
+        self.assertEqual(call(path, key=None)[0], 401)
+        self.assertEqual(call("/v1/tenants/contoso/policies/other")[0], 404)
+        status, headers, body = call(path)
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/json"))
+        self.assertEqual(headers["ETag"], '"' + hashlib.sha256(body).hexdigest() + '"')
+        self.assertEqual(call(path, headers={"If-None-Match": headers["ETag"]})[:3:2], (304, b""))
+        policy = json.loads(body)
+        self.assertEqual((policy["schema_version"], policy["tenant_id"], policy["policy_id"]), (1, "contoso", "helpdesk"))
+        lease = datetime.fromisoformat(policy["expires_at"].replace("Z", "+00:00")) - datetime.fromisoformat(policy["issued_at"].replace("Z", "+00:00"))
+        self.assertEqual(lease.total_seconds(), 900)
+        verdicts = policy["bundles"]["adrp"]["data"][0]["document"]["tools"]
+        self.assertEqual({name: verdict["decision"] for name, verdict in verdicts.items()},
+                         {"disable_mfa": "deny", "read_logs": "allow", "reset_password": "escalate", "delete_tenant": "escalate"})
+        self.assertEqual(verdicts["reset_password"]["approval"]["outcome"], "ALWAYS_ASK")
+        self.assertTrue(verdicts["disable_mfa"]["evidence"]["artefact"].startswith("sha256:"))
+        self.assertEqual(policy["manifest"], envelope["manifest"])
+
+        process.terminate()
+        self.assertEqual(process.wait(timeout=5), 0)
+        events = [json.loads(line) for line in (self.root / "serve.jsonl").read_text().splitlines()]
+        checked = next(event for event in events if event.get("outcome") == "NEVER")
+        self.assertEqual((checked["tool"], checked["actor"]), ("authzen", "agent:helpdesk-bot"))
+
+    def test_acs_revisions_are_stable_in_a_window_and_monotonic_across_changes(self) -> None:
+        sys.path.insert(0, str(ROOT / "src"))
+        from adrp import engines
+
+        outcome = {"value": "PROCEED"}
+        answer = lambda action, scope: {"outcome": outcome["value"], "matches": {"never": [], "always_ask": [], "proceed": []}}
+        service = engines.AcsService({("t", "p"): {"tools": {"run": ("Run", SCOPE)}}}, answer)
+        start = datetime.fromisoformat("2026-10-01T00:00:00+00:00")
+        first = json.loads(service.envelope("t", "p", start))
+        self.assertEqual(service.envelope("t", "p", start.replace(second=50)), service.envelope("t", "p", start))
+        outcome["value"] = "NEVER"  # Intent changes mid-window: a new revision at once, below the next window's.
+        changed = json.loads(service.envelope("t", "p", start.replace(minute=1)))
+        later = json.loads(service.envelope("t", "p", start.replace(minute=4)))
+        self.assertLess(first["revision"], changed["revision"])
+        self.assertLess(changed["revision"], later["revision"])
+        self.assertEqual(changed["bundles"]["adrp"]["data"][0]["document"]["tools"]["run"]["decision"], "deny")
 
 
 if __name__ == "__main__":

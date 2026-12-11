@@ -2,6 +2,24 @@
 
 All notable changes to ADRP will be documented here.
 
+## Unreleased
+
+### Added
+
+- OpenID AuthZEN 1.0 in `adrp serve`: `POST /access/v1/evaluation`,
+  `POST /access/v1/evaluations` (all three evaluation semantics) and
+  `GET /.well-known/authzen-configuration`. Only PROCEED is `true`; the
+  context names the outcome, decisions, record versions, answer digest and
+  whether a human approval could lift a denial. Answers are recorded with the
+  subject as actor.
+- Agent Control Specification: `adrp acs` and `adrp serve --acs-policies`
+  compile ratified Intent for mapped agent tools into an ACS manifest and Rego
+  bundle (NEVER denies, ALWAYS ASK and UNRESOLVED escalate, PROCEED allows),
+  served under the ACS remote policy contract v1 with leases, strong ETags and
+  window-stable revisions. Checked with the ACS engine and its remote-policy
+  validator.
+- `docs/POLICY_ENGINES.md`.
+
 ## 0.4.2 - 2026-12-11
 
 ### Added

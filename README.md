@@ -219,6 +219,9 @@ escalates to `ALWAYS_ASK`.
   from Microsoft 365 to GitHub Copilot: decisions in SharePoint, one
   resolution service on Azure (`cd deploy/azure && azd up`), every agent
   surface, and evidence that answers were honoured.
+- [ADRP behind existing policy engines](docs/POLICY_ENGINES.md) - the same
+  answer as an OpenID AuthZEN 1.0 decision point, and compiled into Agent
+  Control Specification manifests that agent hosts enforce locally.
 - [Federated Intent on Microsoft 365 and Foundry](docs/PLATFORMS.md) - pull
   from SharePoint, discover with Work IQ or the M365 SharePoint MCP server,
   serve resolution to Foundry, Copilot Studio and M365 Copilot, and ratify

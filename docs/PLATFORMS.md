@@ -173,6 +173,8 @@ shows both alongside the ADRP servers for `~/.copilot/mcp-config.json`.
 | `GET /readiness`, `/liveness`, `/health` | Probes. |
 | `POST /mcp` | MCP (Streamable HTTP, JSON responses) for Copilot Studio, M365 Copilot, GitHub Copilot and Foundry agents. |
 | `POST /invocations` | Microsoft Foundry hosted-agent invocations protocol: `{"operation": "autonomy", "scope": …, "action": …}`. `{"operation": "tools"}` lists the operations. |
+| `POST /access/v1/evaluation`, `/access/v1/evaluations`, `GET /.well-known/authzen-configuration` | OpenID AuthZEN 1.0 decision point: `decision` is `true` only for PROCEED. See [policy engines](POLICY_ENGINES.md). |
+| `GET /v1/tenants/{tenant}/policies/{policy}` | Agent Control Specification remote policies compiled from ratified Intent, when `--acs-policies` (or `ADRP_ACS_POLICIES`) is set. See [policy engines](POLICY_ENGINES.md). |
 
 `adrp mcp` serves the same tools over stdio for local clients.
 
@@ -611,6 +613,8 @@ Point the clients at a fake endpoint:
 | `ADRP_GRAPH_CLIENT_SECRET` | Client secret for that app, only where federation is impossible. |
 | `ADRP_LOGIN_BASE` | Entra login host (default `https://login.microsoftonline.com`); for sovereign clouds and tests. |
 | `ADRP_SERVE_API_KEY` | API key required by `serve`. |
+| `ADRP_ACS_POLICIES` | Tool-to-action map; `serve` then issues Agent Control Specification remote policies. |
+| `ADRP_PUBLIC_URL` | Base URL for AuthZEN discovery when a proxy hides `Host` and `X-Forwarded-Proto`. |
 | `ADRP_LEDGER` | JSONL file for `adrp-guard-event/v1` events from `serve`, `mcp` and `guard`. |
 | `ADRP_TELEMETRY_STDERR` | `0` stops `serve` writing `adrp event:` lines to stderr; `1` turns them on for `mcp`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | OpenTelemetry collector for `execute_tool` spans (`ADRP_OTLP_ENDPOINT`, `ADRP_OTLP_HEADERS` override). |

@@ -2546,6 +2546,44 @@ def verify_signatures_command(args: argparse.Namespace) -> int:
 # --- Resolution service -------------------------------------------------------------------
 
 
+def autonomy_checker(decisions: list[str], recorder: "telemetry.Recorder | None" = None):
+    """Answer one autonomy question now and record it; shared by MCP, Invocations and AuthZEN."""
+
+    def check(action: str, scope: str, *, via: str = "adrp_autonomy", actor: str | None = None) -> dict[str, Any]:
+        started = datetime.now(timezone.utc)
+        try:
+            result = evaluate_autonomy(decisions, scope, action, assessment_time(None))
+        except Exception as exc:
+            if recorder:
+                recorder.emit({"event": "check", "status": "error", "tool": via, "action": action,
+                               "scope": scope, "error": str(exc)[:500], "agent": "adrp serve",
+                               **({"actor": actor} if actor else {})})
+            raise
+        result["answer_id"] = str(uuid.uuid4())
+        if recorder:
+            from adrp.guard import cited
+
+            decisions_cited, records = cited(result)
+            recorder.emit({
+                "event": "check",
+                "status": "error" if result["resolution_errors"] else "answered",
+                "tool": via,
+                "agent": "adrp serve",
+                **({"actor": actor} if actor else {}),
+                "answer_id": result["answer_id"],
+                "action": action,
+                "scope": scope,
+                "outcome": result["outcome"],
+                "decisions": decisions_cited,
+                "records": records,
+                "result_sha256": telemetry.digest(result),
+                "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 1),
+            })
+        return result
+
+    return check
+
+
 def service_tools(decisions: list[str], recorder: "telemetry.Recorder | None" = None) -> dict[str, server.Tool]:
     def moment(arguments: dict[str, Any]) -> datetime:
         try:
@@ -2574,35 +2612,9 @@ def service_tools(decisions: list[str], recorder: "telemetry.Recorder | None" = 
         action = arguments.get("action")
         if not isinstance(action, str) or not action.strip():
             raise server.ToolError("action must be non-empty text")
-        scope = scope_of(arguments)
-        started = datetime.now(timezone.utc)
-        try:
-            result = evaluate_autonomy(decisions, scope, action, assessment_time(None))
-        except Exception as exc:
-            if recorder:
-                recorder.emit({"event": "check", "status": "error", "tool": "adrp_autonomy", "action": action,
-                               "scope": scope, "error": str(exc)[:500], "agent": "adrp serve"})
-            raise
-        result["answer_id"] = str(uuid.uuid4())
-        if recorder:
-            from adrp.guard import cited
+        return check(action, scope_of(arguments))
 
-            decisions_cited, records = cited(result)
-            recorder.emit({
-                "event": "check",
-                "status": "error" if result["resolution_errors"] else "answered",
-                "tool": "adrp_autonomy",
-                "agent": "adrp serve",
-                "answer_id": result["answer_id"],
-                "action": action,
-                "scope": scope,
-                "outcome": result["outcome"],
-                "decisions": decisions_cited,
-                "records": records,
-                "result_sha256": telemetry.digest(result),
-                "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 1),
-            })
-        return result
+    check = autonomy_checker(decisions, recorder)
 
     def report_tool(arguments: dict[str, Any]) -> Any:
         answer_id = arguments.get("answer_id")
@@ -2768,9 +2780,36 @@ def serve_command(args: argparse.Namespace) -> int:
         return True, f"{len(decisions)} decision path(s)"
 
     recorder = telemetry.Recorder.from_env(ledger=args.ledger)
+    acs = None
+    if args.acs_policies:
+        from adrp import engines
+
+        try:
+            policies = engines.load_acs_policies(args.acs_policies)
+        except engines.EngineError as exc:
+            raise DecisionRecordError(str(exc)) from exc
+        acs = engines.AcsService(policies, lambda action, scope: evaluate_autonomy(decisions, scope, action, assessment_time(None)))
     server.serve_http(
-        service_tools(decisions, recorder), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready
+        service_tools(decisions, recorder), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready,
+        check=autonomy_checker(decisions, recorder), acs=acs,
     )
+    return 0
+
+
+def acs_command(args: argparse.Namespace) -> int:
+    from adrp import engines
+
+    decisions = decision_targets(args)
+    try:
+        service = engines.AcsService(
+            engines.load_acs_policies(args.policies),
+            lambda action, scope: evaluate_autonomy(decisions, scope, action, assessment_time(None)),
+        )
+    except engines.EngineError as exc:
+        raise DecisionRecordError(str(exc)) from exc
+    body = service.envelope(args.tenant, args.policy)
+    fail(body is not None, f"no policy {args.tenant}/{args.policy} in {args.policies}")
+    print(json.dumps(json.loads(body), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -3334,7 +3373,18 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--acceptance-basis", default=env("ADRP_PULL_ACCEPTANCE_BASIS"))
     serve.add_argument("--accepted-by", default=env("ADRP_PULL_ACCEPTED_BY"))
     serve.add_argument("--ledger", help="also append guard events to this JSONL file; default $ADRP_LEDGER")
+    serve.add_argument("--acs-policies", default=env("ADRP_ACS_POLICIES"),
+                       help="tool-to-action map; serves ACS remote policies at /v1/tenants/{tenant}/policies/{policy}")
     serve.set_defaults(handler=serve_command)
+
+    acs_parser = commands.add_parser(
+        "acs", help="compile ratified Intent for an agent's tools into an Agent Control Specification remote policy"
+    )
+    acs_parser.add_argument("--decisions", action="append", default=[], help="decision paths; default $ADRP_DECISIONS or .github/decisions")
+    acs_parser.add_argument("--policies", required=True, help="tool-to-action map (see docs/POLICY_ENGINES.md)")
+    acs_parser.add_argument("--tenant", required=True)
+    acs_parser.add_argument("--policy", required=True)
+    acs_parser.set_defaults(handler=acs_command)
 
     mcp = commands.add_parser("mcp", help="serve the read-only resolution tools as a stdio MCP server")
     mcp.add_argument("--decisions", action="append", default=[])

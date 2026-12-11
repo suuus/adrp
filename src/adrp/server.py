@@ -135,7 +135,11 @@ def make_handler(
     version: str,
     api_key: str | None,
     ready: Callable[[], tuple[bool, str]] | None = None,
+    check: Callable[..., dict[str, Any]] | None = None,
+    acs: Any = None,
 ):
+    from adrp import engines
+
     class Handler(BaseHTTPRequestHandler):
         server_version = f"{server_name}/{version}"
         protocol_version = "HTTP/1.1"
@@ -144,7 +148,8 @@ def make_handler(
             sys.stderr.write(f"{self.address_string()} {format % args}\n")
 
         def send(self, status: int, payload: Any | None = None, headers: dict[str, str] | None = None) -> None:
-            body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            raw = isinstance(payload, bytes)
+            body = payload if raw else b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             if payload is not None:
                 self.send_header("Content-Type", "application/json")
@@ -175,7 +180,30 @@ def make_handler(
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise ToolError("request body is not valid UTF-8 JSON") from exc
 
+        def base_url(self) -> str:
+            public = os.environ.get("ADRP_PUBLIC_URL")
+            if public:
+                return public.rstrip("/")
+            scheme = "https" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else "http"
+            return f"{scheme}://{self.headers.get('Host') or 'localhost'}"
+
         def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if check and path == engines.AUTHZEN_DISCOVERY:
+                self.send(200, engines.authzen_configuration(self.base_url()))
+                return
+            if acs and path.startswith("/v1/tenants/"):
+                if not self.authorised():
+                    self.send(401, {"error": "unauthorised"}, {"WWW-Authenticate": "Bearer"})
+                    return
+                try:
+                    status, body, headers = acs.get(path, self.headers.get("If-None-Match"))
+                except Exception as exc:  # unreadable records: no policy beats a wrong one
+                    sys.stderr.write(f"acs policy failed: {exc}\n")
+                    self.send(503, {"error": "policy unavailable"})
+                    return
+                self.send(status, body if status == 200 else ({"error": "not found"} if status == 404 else None), headers)
+                return
             if self.path == "/liveness":
                 self.send(200, {"status": "alive"})
             elif self.path in {"/readiness", "/health"}:
@@ -187,7 +215,9 @@ def make_handler(
                 self.send(404, {"error": "not found"})
 
         def do_POST(self) -> None:
-            if self.path.split("?")[0] not in {"/mcp", "/invocations"}:
+            path = self.path.split("?")[0]
+            authzen = check is not None and path in {engines.AUTHZEN_EVALUATION, engines.AUTHZEN_EVALUATIONS}
+            if path not in {"/mcp", "/invocations"} and not authzen:
                 self.close_connection = True  # the unread body must not become the next request
                 self.send(404, {"error": "not found"})
                 return
@@ -200,6 +230,17 @@ def make_handler(
             except ToolError as exc:
                 self.close_connection = True
                 self.send(400, {"error": str(exc)})
+                return
+            if authzen:
+                request_id = self.headers.get("X-Request-ID")
+                echo = {"X-Request-ID": request_id[:200]} if request_id else {}
+                try:
+                    self.send(200, engines.authzen(check, path, body), echo)
+                except engines.EngineError as exc:
+                    self.send(400, {"error": str(exc)}, echo)
+                except Exception as exc:
+                    sys.stderr.write(f"authzen evaluation failed: {exc}\n")
+                    self.send(500, {"error": "evaluation failed"}, echo)
                 return
             if self.path.startswith("/mcp"):
                 responses = handle_messages(tools, body, server_name, version)
@@ -239,19 +280,22 @@ def serve_http(
     server_name: str,
     version: str,
     ready: Callable[[], tuple[bool, str]] | None = None,
+    check: Callable[..., dict[str, Any]] | None = None,
+    acs: Any = None,
 ) -> None:
     api_key = os.environ.get("ADRP_SERVE_API_KEY") or None
-    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key, ready))
+    server = ThreadingHTTPServer((host, port), make_handler(tools, server_name, version, api_key, ready, check, acs))
 
     def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    sys.stderr.write(f"{server_name} {version} listening on http://{host}:{port} (/readiness, /invocations, /mcp)\n")
+    routes = "/readiness, /invocations, /mcp" + (", /access/v1/evaluation(s)" if check else "") + (", /v1/tenants/.../policies/..." if acs else "")
+    sys.stderr.write(f"{server_name} {version} listening on http://{host}:{port} ({routes})\n")
     if not api_key and host not in {"127.0.0.1", "localhost", "::1"}:
         sys.stderr.write(
-            "warning: ADRP_SERVE_API_KEY is not set; /mcp and /invocations accept any caller. "
+            "warning: ADRP_SERVE_API_KEY is not set; /mcp, /invocations, AuthZEN and ACS routes accept any caller. "
             "Only expose this behind platform authentication (Foundry, Container Apps Easy Auth).\n"
         )
     try:

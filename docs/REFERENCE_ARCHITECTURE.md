@@ -69,6 +69,7 @@ flowchart TB
 | VS Code, Claude Code | Through the Agent 365 Tooling Gateway. | The client's tool approvals. | Defender `ExecuteToolByGateway`, answer events |
 | Foundry agents and custom code | The invocations protocol or `/mcp`, wrapped in `adrp.guard.Guard`. | Code: NEVER blocks, ALWAYS ASK waits for approval, unreachable fails closed. | Guard events with the result of each action |
 | Pipelines and scripts | `adrp guard … -- <command>`. | Exit codes 3, 4, 5 stop the pipeline. | Guard ledger |
+| Policy engines (AuthZEN PEPs, Agent Control Specification hosts) | `POST /access/v1/evaluation(s)`, or ACS remote policies at `/v1/tenants/{tenant}/policies/{policy}` ([guide](POLICY_ENGINES.md)). | The engine: PROCEED allows; NEVER denies; ALWAYS ASK and UNRESOLVED are denies a human may lift. | Answer events; each verdict carries the answer digest |
 | GitHub Copilot CLI | The ISEE suite resolves the same records pulled into `.github/decisions`; `adrp mcp` locally, or the remote `/mcp` or gateway URL. | ISEE preflight, gates and hooks: NEVER is blocked, ALWAYS ASK needs `isee approve`. | AERP Evidence bundles, answer events |
 
 ## Deploy it
@@ -128,5 +129,8 @@ flowchart TB
 - **Platform controls still apply.** Things that must never happen also
   belong in Conditional Access, Azure Policy or a deny hook. ADRP explains the
   rule; Evidence shows it held.
+- **Rules for the engines you already run.** ADRP does not replace a policy
+  engine. It gives AuthZEN decision points and Agent Control Specification
+  hosts rules whose authority can be traced to who ratified them.
 - **Read-only service, human-owned records.** `adrp serve` never writes
   decisions. People ratify; the service only answers.
