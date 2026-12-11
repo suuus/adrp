@@ -341,6 +341,73 @@ and can present an Entra token.
 Instruct the agent to call `adrp_autonomy` before consequential actions and to
 treat `ALWAYS_ASK` and `UNRESOLVED` as stop-and-ask.
 
+### Evidence: was the answer honoured?
+
+An answer is only half the record. ADRP records the other half in the places
+Microsoft's agent platforms already use, and compares it with what the target
+system saw.
+
+**Every answer is recorded.** Each `adrp_autonomy` answer carries an
+`answer_id`, and each match carries its `record_fingerprint`. `serve` and `mcp`
+write one `adrp-guard-event/v1` event per answer:
+
+- to stderr as `adrp event: {…}`, which Container Apps and Foundry send to Log
+  Analytics (on by default for `serve`; `ADRP_TELEMETRY_STDERR=0` turns it off);
+- to a JSONL ledger with `--ledger` or `ADRP_LEDGER`;
+- to any OpenTelemetry collector when `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+  `ADRP_OTLP_ENDPOINT`) is set, as OTLP/HTTP JSON `execute_tool` spans with the
+  GenAI attributes (`gen_ai.tool.name`, `gen_ai.agent.id`,
+  `gen_ai.conversation.id`) plus `adrp.outcome`, `adrp.decisions`,
+  `adrp.records` and `adrp.result.sha256`. Foundry tracing, Application
+  Insights and Agent 365 observability all ingest this span shape.
+
+**Code agents enforce and record with the guard.** `adrp.guard.Guard` asks
+before each tool call, blocks NEVER, runs ALWAYS_ASK and UNRESOLVED only with an
+approval, fails closed when ADRP is unreachable, and records the check, the
+approval and the action's result. [`deploy/guard-sample`](../deploy/guard-sample/README.md)
+shows it in an agent; `adrp guard … -- <command>` does the same for scripts.
+
+**Agents without code report.** `adrp_report` lets a declarative agent record
+what happened after an answer: executed, declined, failed, awaiting_approval
+or not_done. These events are marked `self_reported`; they are the model's
+account, not proof.
+
+**Reconcile against the target system.** `adrp reconcile` joins the events with
+the audit log of the system where the action lands, such as Entra
+`directoryAudits`, and classifies every answer and every governed action:
+
+| Classification | Meaning |
+| --- | --- |
+| `satisfied` | NEVER held, approval came before the action, or PROCEED was followed by the action |
+| `ignored` | The action happened after NEVER, or after ALWAYS_ASK or UNRESOLVED without an approval |
+| `omitted` | The action happened and nobody asked ADRP first |
+| `broken` | ADRP could not answer, or the guarded action failed |
+| `unconfirmed` | The agent reports the action; the target system has no record of it |
+
+Matching uses the `answer_id` when the target log carries it, and otherwise the
+action, target and a time window (`--window`, 15 minutes by default). Without a
+shared identifier an `omitted` finding is a strong lead, not proof. Things that
+must never happen belong in platform controls as well, such as Conditional
+Access, Azure Policy or a deny hook; ADRP explains the rule and reconciliation
+shows that it held.
+
+**Agent 365.** Agent 365 adds independent records:
+
+- With a Microsoft 365 E7 or Agent 365 licence assigned, agent telemetry in the
+  span shape above appears in Microsoft Defender (`CloudAppEvents`) and
+  Microsoft Purview.
+- The Tooling Gateway can front `adrp serve` as a bring-your-own MCP server
+  (`a365 develop-mcp register-external-mcp-server`, API key in a header, then
+  admin approval in the Microsoft 365 admin center). Microsoft then logs every
+  call itself. In preview, the gateway serves Copilot Studio, Visual Studio
+  Code, Claude Code and GitHub Copilot CLI; Foundry and Microsoft 365
+  declarative agents still call `/mcp` directly.
+
+Microsoft 365 already writes a Purview audit record (`CopilotInteraction`) for
+each conversation with a Copilot agent, with the user and the prompt, so
+together these records show who asked, what ADRP answered, from which record
+versions, and what happened next.
+
 ## 4. Ratify with Entra, Key Vault and Purview
 
 The meta-spine may carry a `ratification_policy`:
@@ -448,6 +515,9 @@ Point the clients at a fake endpoint:
 | `ADRP_GRAPH_CLIENT_SECRET` | Client secret for that app, only where federation is impossible. |
 | `ADRP_LOGIN_BASE` | Entra login host (default `https://login.microsoftonline.com`); for sovereign clouds and tests. |
 | `ADRP_SERVE_API_KEY` | API key required by `serve`. |
+| `ADRP_LEDGER` | JSONL file for `adrp-guard-event/v1` events from `serve`, `mcp` and `guard`. |
+| `ADRP_TELEMETRY_STDERR` | `0` stops `serve` writing `adrp event:` lines to stderr; `1` turns them on for `mcp`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | OpenTelemetry collector for `execute_tool` spans (`ADRP_OTLP_ENDPOINT`, `ADRP_OTLP_HEADERS` override). |
 
 `tests/test_platforms.py` runs pull, discovery, identity, signing, publishing
 and the service against an in-process fake of Graph and Key Vault.

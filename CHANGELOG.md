@@ -19,6 +19,21 @@ All notable changes to ADRP will be documented here.
   Verified in Microsoft 365 Copilot against the server on Azure Container Apps.
 - `resolve` lists each excluded record's `title` and `scope`, so a caller
   that guessed the wrong scope can see which scopes exist.
+- Evidence of what happened after an answer. Every `adrp_autonomy` answer has
+  an `answer_id` and cites each record's fingerprint; `serve` and `mcp` record
+  one `adrp-guard-event/v1` event per answer to stderr, a JSONL ledger
+  (`--ledger`, `ADRP_LEDGER`) or OpenTelemetry (`execute_tool` spans over
+  OTLP/HTTP JSON).
+- `adrp.guard.Guard` and `adrp guard`: check before acting, block NEVER, run
+  ALWAYS_ASK and UNRESOLVED only with an approval, fail closed when ADRP is
+  unreachable, and record the check, approval and result.
+- `adrp_report`: a declarative agent reports what happened after an answer,
+  recorded as self-reported.
+- `adrp reconcile`: compares guard events with the target system's audit log,
+  including Entra `directoryAudits`, and classifies each answer and action as
+  satisfied, ignored, omitted, broken or unconfirmed.
+- `deploy/guard-sample`: a guarded agent and a target system with its own audit
+  log, showing every classification offline or against a live server.
 
 ### Changed
 

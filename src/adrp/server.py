@@ -7,7 +7,8 @@ One read-only tool set is exposed three ways:
 - stdio MCP for local GitHub Copilot.
 
 Every call resolves the decision files on disk at request time, so answers are deterministic
-for the same records, scope and moment. Nothing here writes governance state.
+for the same records, scope and moment. Nothing here writes governance state; each autonomy
+answer and each `adrp_report` is recorded as telemetry (see `adrp.telemetry`).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ class Tool:
     description: str
     schema: dict[str, Any]
     handler: Callable[[dict[str, Any]], Any]
+    read_only: bool = True
 
 
 class ToolError(ValueError):
@@ -93,7 +95,7 @@ def handle_jsonrpc(tools: dict[str, Tool], message: Any, server_name: str, versi
                     "name": tool.name,
                     "description": tool.description,
                     "inputSchema": tool.schema,
-                    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+                    "annotations": {"readOnlyHint": tool.read_only, "openWorldHint": False},
                 }
                 for tool in tools.values()
             ]

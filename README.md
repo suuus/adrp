@@ -162,6 +162,8 @@ adrp verify-signatures .github/decisions --registry .github/decisions
 adrp publish --target .github/decisions/SEC-014.v001.json --registry .github/decisions
 adrp serve --decisions .github/decisions        # Foundry invocations + MCP on :8088
 adrp mcp --decisions .github/decisions          # MCP over stdio
+adrp guard --ledger guard.jsonl --scope "production deployments" --action "Deploy the release" -- ./deploy.sh
+adrp reconcile --ledger guard.jsonl --observed audit.json   # satisfied, ignored, omitted, broken
 ```
 
 Commands intended for agents emit stable JSON contracts. Validation and
@@ -220,7 +222,9 @@ escalates to `ALWAYS_ASK`.
   policy sets one). Tested against a real Microsoft 365 tenant, including a
   Foundry hosted agent and a Microsoft 365 Copilot agent
   ([`deploy/m365-agent`](deploy/m365-agent/README.md)) that both answer from
-  records pulled live from OneDrive.
+  records pulled live from OneDrive. A guard for code agents and `adrp
+  reconcile` show whether each answer was honoured
+  ([`deploy/guard-sample`](deploy/guard-sample/README.md)).
 - [Valid security-gate example](docs/examples/ADR-SECURITY-GATE.v1.json).
 - [Example meta-spine registry](docs/examples/SPINE-ENTERPRISE.v1.json).
 - [Agent integration](docs/AGENT_INTEGRATION.md) - how agents and skills use the

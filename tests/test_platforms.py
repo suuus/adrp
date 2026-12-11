@@ -502,7 +502,8 @@ class PlatformTest(unittest.TestCase):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         process = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "serve", "--decisions", str(self.decisions), "--port", str(port)],
+            [sys.executable, str(SCRIPT), "serve", "--decisions", str(self.decisions), "--port", str(port),
+             "--ledger", str(self.root / "serve.jsonl")],
             cwd=ROOT,
             env={**os.environ, **self.azure.env(), "ADRP_SERVE_API_KEY": "secret"},
             stderr=subprocess.DEVNULL,
@@ -540,6 +541,7 @@ class PlatformTest(unittest.TestCase):
         self.assertNotIn(b"400", received)
         status, decision = post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA"})
         self.assertEqual((status, decision["outcome"]), (200, "NEVER"))
+        self.assertTrue(decision["matches"]["never"][0]["record_fingerprint"].startswith("sha256:"))
         self.assertEqual(post("/invocations", {"operation": "autonomy", "scope": SCOPE, "action": "Disable MFA", "as_of": "2020-01-01T00:00:00Z"})[0], 400)
         self.assertTrue(post("/invocations", {"operation": "resolve", "scope": SCOPE, "as_of": AS_OF})[1]["hypothetical"])
         self.assertEqual(post("/mcp", [])[1]["error"]["code"], -32600)
@@ -550,11 +552,21 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
         self.assertEqual(post("/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"})[0], 202)
         tools = post("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})[1]["result"]["tools"]
-        self.assertEqual({tool["name"] for tool in tools}, {"adrp_resolve", "adrp_autonomy", "adrp_registry", "adrp_discover"})
+        self.assertEqual({tool["name"] for tool in tools}, {"adrp_resolve", "adrp_autonomy", "adrp_registry", "adrp_discover", "adrp_report"})
+        self.assertFalse(next(tool for tool in tools if tool["name"] == "adrp_report")["annotations"]["readOnlyHint"])
         call = post("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "adrp_autonomy", "arguments": {"scope": SCOPE, "action": "Deploy"}}})[1]
         self.assertEqual(call["result"]["structuredContent"]["outcome"], "UNRESOLVED")
+        reported = post("/mcp", {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "adrp_report", "arguments": {
+            "answer_id": decision["answer_id"], "status": "declined", "detail": "told the user no"}}})[1]
+        self.assertTrue(reported["result"]["structuredContent"]["self_reported"])
         process.terminate()
         self.assertEqual(process.wait(timeout=5), 0)
+        events = [json.loads(line) for line in (self.root / "serve.jsonl").read_text().splitlines()]
+        never = next(event for event in events if event.get("answer_id") == decision["answer_id"] and event["event"] == "check")
+        self.assertEqual((never["outcome"], never["decisions"], never["status"]), ("NEVER", ["SEC-001"], "answered"))
+        self.assertTrue(never["records"][0].split("@")[1].startswith("sha256:"))
+        report = next(event for event in events if event["event"] == "action")
+        self.assertEqual((report["answer_id"], report["status"], report["self_reported"]), (decision["answer_id"], "declined", True))
 
         stdio = self.run_cli(
             "mcp", "--decisions", str(self.decisions),

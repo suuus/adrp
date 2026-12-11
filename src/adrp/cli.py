@@ -22,7 +22,7 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from adrp import graph, server, signing  # noqa: E402
+from adrp import graph, server, signing, telemetry  # noqa: E402
 
 
 SCHEMA_VERSION = "ape-decision-record/v1"
@@ -2546,7 +2546,7 @@ def verify_signatures_command(args: argparse.Namespace) -> int:
 # --- Resolution service -------------------------------------------------------------------
 
 
-def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
+def service_tools(decisions: list[str], recorder: "telemetry.Recorder | None" = None) -> dict[str, server.Tool]:
     def moment(arguments: dict[str, Any]) -> datetime:
         try:
             return assessment_time(arguments.get("as_of"))
@@ -2574,7 +2574,57 @@ def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
         action = arguments.get("action")
         if not isinstance(action, str) or not action.strip():
             raise server.ToolError("action must be non-empty text")
-        return evaluate_autonomy(decisions, scope_of(arguments), action, assessment_time(None))
+        scope = scope_of(arguments)
+        started = datetime.now(timezone.utc)
+        try:
+            result = evaluate_autonomy(decisions, scope, action, assessment_time(None))
+        except Exception as exc:
+            if recorder:
+                recorder.emit({"event": "check", "status": "error", "tool": "adrp_autonomy", "action": action,
+                               "scope": scope, "error": str(exc)[:500], "agent": "adrp serve"})
+            raise
+        result["answer_id"] = str(uuid.uuid4())
+        if recorder:
+            from adrp.guard import cited
+
+            decisions_cited, records = cited(result)
+            recorder.emit({
+                "event": "check",
+                "status": "error" if result["resolution_errors"] else "answered",
+                "tool": "adrp_autonomy",
+                "agent": "adrp serve",
+                "answer_id": result["answer_id"],
+                "action": action,
+                "scope": scope,
+                "outcome": result["outcome"],
+                "decisions": decisions_cited,
+                "records": records,
+                "result_sha256": telemetry.digest(result),
+                "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 1),
+            })
+        return result
+
+    def report_tool(arguments: dict[str, Any]) -> Any:
+        answer_id = arguments.get("answer_id")
+        status = arguments.get("status")
+        if not isinstance(answer_id, str) or not answer_id.strip():
+            raise server.ToolError("answer_id must be the answer_id returned by adrp_autonomy")
+        if status not in REPORT_STATUSES:
+            raise server.ToolError(f"status must be one of {', '.join(REPORT_STATUSES)}")
+        if recorder is None or not recorder.active:
+            raise server.ToolError("this server records no telemetry; the report was not kept")
+        from adrp.guard import report_event
+
+        event = report_event(
+            recorder,
+            answer_id=answer_id,
+            status=status,
+            detail=str(arguments.get("detail") or "")[:1000] or None,
+            agent=str(arguments.get("agent") or "") or None,
+            action=str(arguments.get("action") or "") or None,
+            target=str(arguments.get("target") or "") or None,
+        )
+        return {"recorded": True, "self_reported": True, "time": event["time"]}
 
     def registry_tool(arguments: dict[str, Any]) -> Any:
         spine, registry, _ = active_registry(decisions, moment(arguments))
@@ -2643,8 +2693,31 @@ def service_tools(decisions: list[str]) -> dict[str, server.Tool]:
                 },
                 discover_tool,
             ),
+            server.Tool(
+                "adrp_report",
+                "After acting on an adrp_autonomy answer, report what happened: executed, declined, failed, "
+                "awaiting_approval or not_done. Recorded as self-reported evidence.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "answer_id": {"type": "string", "description": "The answer_id from adrp_autonomy."},
+                        "status": {"type": "string", "enum": list(REPORT_STATUSES)},
+                        "detail": {"type": "string", "description": "What was done or why not, in one sentence."},
+                        "action": {"type": "string"},
+                        "target": {"type": "string", "description": "What the action was applied to, if anything."},
+                        "agent": {"type": "string", "description": "The reporting agent's name."},
+                    },
+                    "required": ["answer_id", "status"],
+                    "additionalProperties": False,
+                },
+                report_tool,
+                read_only=False,
+            ),
         ]
     }
+
+
+REPORT_STATUSES = ("executed", "declined", "failed", "awaiting_approval", "not_done")
 
 
 def decision_targets(args: argparse.Namespace) -> list[str]:
@@ -2694,15 +2767,87 @@ def serve_command(args: argparse.Namespace) -> int:
             return False, "no decision records to serve"
         return True, f"{len(decisions)} decision path(s)"
 
+    recorder = telemetry.Recorder.from_env(ledger=args.ledger)
     server.serve_http(
-        service_tools(decisions), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready
+        service_tools(decisions, recorder), host=args.host, port=args.port, server_name="adrp", version=VERSION, ready=ready
     )
     return 0
 
 
 def mcp_command(args: argparse.Namespace) -> int:
-    server.serve_stdio(service_tools(decision_targets(args)), server_name="adrp", version=VERSION)
+    recorder = telemetry.Recorder.from_env(ledger=args.ledger, stderr=os.environ.get("ADRP_TELEMETRY_STDERR") == "1")
+    server.serve_stdio(service_tools(decision_targets(args), recorder), server_name="adrp", version=VERSION)
     return 0
+
+
+def guard_command(args: argparse.Namespace) -> int:
+    from adrp.guard import Approval, ApprovalRequired, Blocked, Guard, GuardUnavailable
+    import subprocess
+
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    fail(args.check_only or bool(command), "give a command after --, or use --check-only")
+    fail(not (args.endpoint and args.decisions), "use either --decisions or --endpoint, not both")
+    recorder = telemetry.Recorder.from_env(ledger=args.ledger, stderr=False)
+    fail(bool(recorder.ledger or recorder.otlp_endpoint), "give --ledger (or set $ADRP_LEDGER or an OTLP endpoint) so the result is kept")
+    guard = Guard(
+        decisions=None if args.endpoint else decision_targets(args),
+        endpoint=args.endpoint,
+        api_key=os.environ.get(args.api_key_env) if args.endpoint else None,
+        recorder=recorder,
+        agent=args.agent,
+        actor=args.actor,
+    )
+    context = {"target": args.target, "conversation_id": args.conversation_id}
+
+    def report(answer: Any, status: str, code: int) -> int:
+        summary = {"status": status}
+        if answer is not None:
+            summary.update(answer_id=answer.answer_id, outcome=answer.outcome, decisions=answer.decisions)
+        print(f"adrp guard: {json.dumps(summary)}", file=sys.stderr)
+        return code
+
+    try:
+        if args.check_only:
+            answer = guard.check(args.action, args.scope, **context)
+            print(json.dumps({**answer.raw, "answer_id": answer.answer_id}, ensure_ascii=False, indent=2))
+            return {"PROCEED": 0, "NEVER": 3}.get(answer.outcome, 4)
+
+        def execute() -> int:
+            completed = subprocess.run(command)
+            if completed.returncode != 0:
+                raise RuntimeError(f"command exited with {completed.returncode}")
+            return 0
+
+        approve = (lambda _answer: Approval(True, args.approved_by, args.approval_ref)) if args.approved_by else None
+        guard.run(args.action, args.scope, execute, approve=approve, **context)
+        return 0
+    except Blocked as exc:
+        return report(exc.answer, "blocked", 3)
+    except ApprovalRequired as exc:
+        return report(exc.answer, "approval_required", 4)
+    except GuardUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return report(None, "unavailable", 5)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def reconcile_command(args: argparse.Namespace) -> int:
+    from datetime import timedelta
+
+    from adrp.reconcile import load_observed, reconcile
+
+    events = [event for path in args.ledger for event in telemetry.read_ledger(path)]
+    action_map = json.loads(Path(args.action_map).read_text(encoding="utf-8")) if args.action_map else None
+    fail(action_map is None or isinstance(action_map, dict), "--action-map must be a JSON object")
+    try:
+        observed = load_observed(args.observed, action_map)
+    except (ValueError, KeyError) as exc:
+        raise DecisionRecordError(str(exc)) from exc
+    result = reconcile(events, observed, window=timedelta(minutes=args.window))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if result["problems"] else 0
 
 
 def inspect_command(args: argparse.Namespace) -> int:
@@ -2744,6 +2889,7 @@ def evaluate_autonomy(targets: list[str], scope: str | list[str], action: str, a
                         {
                             "decision_id": entry["decision_id"],
                             "record_id": entry["record_id"],
+                            "record_fingerprint": entry["record_fingerprint"],
                             "statement": statement,
                         }
                     )
@@ -3187,11 +3333,43 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--accept-authority", action="store_true", default=env("ADRP_PULL_ACCEPT_AUTHORITY") == "1")
     serve.add_argument("--acceptance-basis", default=env("ADRP_PULL_ACCEPTANCE_BASIS"))
     serve.add_argument("--accepted-by", default=env("ADRP_PULL_ACCEPTED_BY"))
+    serve.add_argument("--ledger", help="also append guard events to this JSONL file; default $ADRP_LEDGER")
     serve.set_defaults(handler=serve_command)
 
     mcp = commands.add_parser("mcp", help="serve the read-only resolution tools as a stdio MCP server")
     mcp.add_argument("--decisions", action="append", default=[])
+    mcp.add_argument("--ledger", help="append guard events to this JSONL file; default $ADRP_LEDGER")
     mcp.set_defaults(handler=mcp_command)
+
+    guard_parser = commands.add_parser(
+        "guard", help="run a command only if ratified Intent allows the action, and record what happened"
+    )
+    guard_parser.add_argument("--action", required=True, help="the governed action, in plain words")
+    guard_parser.add_argument("--scope", required=True)
+    guard_parser.add_argument("--decisions", action="append", default=[], help="local decision paths")
+    guard_parser.add_argument("--endpoint", help="adrp serve URL ending in /mcp or /invocations, instead of local records")
+    guard_parser.add_argument("--api-key-env", default="ADRP_SERVE_API_KEY", help="environment variable holding the API key")
+    guard_parser.add_argument("--ledger", help="JSONL file for guard events; default $ADRP_LEDGER")
+    guard_parser.add_argument("--target", help="what the action applies to, as the target system names it")
+    guard_parser.add_argument("--agent", default=os.environ.get("ADRP_AGENT"))
+    guard_parser.add_argument("--actor", default=os.environ.get("ADRP_ACTOR"))
+    guard_parser.add_argument("--conversation-id")
+    guard_parser.add_argument("--approved-by", help="who approved an ALWAYS_ASK or UNRESOLVED action")
+    guard_parser.add_argument("--approval-ref", help="ticket, message or evidence reference for the approval")
+    guard_parser.add_argument("--check-only", action="store_true", help="ask and record; run nothing")
+    guard_parser.add_argument("command", nargs=argparse.REMAINDER, help="-- command to run when allowed")
+    guard_parser.set_defaults(handler=guard_command)
+
+    reconcile_parser = commands.add_parser(
+        "reconcile", help="compare guard events with the target system's audit log: satisfied, ignored, omitted, broken"
+    )
+    reconcile_parser.add_argument("--ledger", action="append", required=True,
+                                  help="guard events: JSONL ledgers, or saved adrp serve logs")
+    reconcile_parser.add_argument("--observed", required=True,
+                                  help="observed actions: a JSON list, or a Graph directoryAudits response")
+    reconcile_parser.add_argument("--action-map", help="JSON object mapping audit activity names to governed actions")
+    reconcile_parser.add_argument("--window", type=float, default=15.0, help="minutes after a check to look for the action")
+    reconcile_parser.set_defaults(handler=reconcile_command)
 
     return root
 
