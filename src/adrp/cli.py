@@ -28,7 +28,7 @@ from adrp import graph, server, signing, telemetry  # noqa: E402
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -1873,7 +1873,12 @@ def active_registry(targets: list[str], as_of: datetime) -> tuple[dict[str, Any]
 
 
 def import_standing(
-    record: dict[str, Any], target: Path, source_uri: str, registry_targets: list[str], as_of: datetime
+    record: dict[str, Any],
+    target: Path,
+    source_uri: str,
+    registry_targets: list[str],
+    as_of: datetime,
+    companions: list[str] | None = None,
 ) -> dict[str, Any]:
     """Resolve the candidate together with the registry set so import and resolution agree."""
     spine, registry, _ = active_registry(registry_targets, as_of)
@@ -1895,7 +1900,8 @@ def import_standing(
             reasons.append(
                 f"source {source_uri} is not a registered source for {governance['authority_domain']}"
             )
-        combined = resolve_records([*registry_targets, str(target)], as_of=as_of, scopes=[])
+        # Companions are records fetched in the same pull, so an ancestor arriving alongside counts.
+        combined = resolve_records([*registry_targets, *(companions or []), str(target)], as_of=as_of, scopes=[])
         if combined["governance"]["registry"] != spine_id:
             reasons.append("importing this record would change or remove the active registry")
         if not any(item["record_id"] == record["record_id"] for item in combined["active"]):
@@ -1934,13 +1940,14 @@ def perform_import(
     acceptance_basis: str | None,
     accepted_by: str | None,
     dry_run: bool = False,
+    companions: list[str] | None = None,
 ) -> dict[str, Any]:
     """Validate, check standing, and write a verbatim snapshot plus its sidecar."""
     record = json.loads(raw.decode("utf-8"))
     fail(isinstance(record, dict), "record must be a JSON object")
     assessment = assess_record(record, as_of)
     timestamp(retrieved_at, "retrieved_at")
-    standing = import_standing(record, candidate, source_uri, registry, as_of) if registry else None
+    standing = import_standing(record, candidate, source_uri, registry, as_of, companions) if registry else None
     is_spine = (record.get("governance") or {}).get("kind") == "meta-spine"
     accepted = (
         assessment["eligibility"] == "eligible"
@@ -2490,6 +2497,7 @@ def pull_sources(
         return clients["graph"]
 
     existing = imported_sidecars(destination)
+    pending: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     retrieved_at = utc_now()
@@ -2537,28 +2545,54 @@ def pull_sources(
                 if snapshot.exists():
                     results.append({**outcome, "status": "conflict", "reason": f"{snapshot} already holds another record"})
                     continue
-                with tempfile.TemporaryDirectory(prefix=".adrp-pull-") as temporary:
-                    candidate = Path(temporary) / (Path(item["name"]).name or "record.json")
-                    candidate.write_bytes(raw)
-                    imported = perform_import(
-                        raw=raw,
-                        candidate=candidate,
-                        snapshot=snapshot,
-                        metadata_path=snapshot.with_name(f"{version}.source.json"),
-                        source_uri=item["uri"],
-                        source_etag=item["etag"],
-                        retrieved_at=retrieved_at,
-                        as_of=as_of,
-                        registry=registry_targets,
-                        confirm_scope=confirm_scope,
-                        accept_authority=accept_authority,
-                        acceptance_basis=acceptance_basis,
-                        accepted_by=accepted_by,
-                        dry_run=dry_run,
-                    )
-                results.append({**outcome, "status": "would_import" if dry_run else "imported", **imported})
+                results.append(outcome)
+                pending.append({"outcome": outcome, "item": item, "raw": raw, "record": record, "snapshot": snapshot})
             except (graph.RemoteError, DecisionRecordError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 results.append({**outcome, "status": "rejected", "reason": str(exc)})
+    # New records are judged together with the rest of this batch, so a record whose
+    # ancestor arrives in the same pull has the same standing whatever the source order.
+    with tempfile.TemporaryDirectory(prefix=".adrp-pull-") as temporary:
+        staged: dict[int, Path] = {}
+        for index, entry in enumerate(pending):
+            if (entry["record"].get("governance") or {}).get("kind") != "meta-spine":
+                staged[index] = Path(temporary) / "batch" / f"{index}.json"
+                staged[index].parent.mkdir(exist_ok=True)
+                staged[index].write_bytes(entry["raw"])
+        for index, entry in enumerate(pending):
+            outcome, item = entry["outcome"], entry["item"]
+            snapshot = entry["snapshot"]
+            version = snapshot.stem
+            companions = [str(path) for other, path in staged.items() if other != index]
+            candidate = Path(temporary) / "candidate" / (Path(item["name"]).name or "record.json")
+            candidate.parent.mkdir(exist_ok=True)
+            candidate.write_bytes(entry["raw"])
+            try:
+                imported = perform_import(
+                    raw=entry["raw"],
+                    candidate=candidate,
+                    snapshot=snapshot,
+                    metadata_path=snapshot.with_name(f"{version}.source.json"),
+                    source_uri=item["uri"],
+                    source_etag=item["etag"],
+                    retrieved_at=retrieved_at,
+                    as_of=as_of,
+                    registry=registry_targets,
+                    confirm_scope=confirm_scope,
+                    accept_authority=accept_authority,
+                    acceptance_basis=acceptance_basis,
+                    accepted_by=accepted_by,
+                    dry_run=dry_run,
+                    companions=companions,
+                )
+                outcome.update(status="would_import" if dry_run else "imported", **imported)
+            except (DecisionRecordError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                outcome.update(status="rejected", reason=str(exc))
+            finally:
+                candidate.unlink(missing_ok=True)
+                # Once written, the record is part of the registry set; don't count it twice.
+                # A rejected record must not lend standing to the rest of the batch.
+                if (not dry_run or outcome["status"] == "rejected") and index in staged:
+                    staged.pop(index).unlink(missing_ok=True)
     summary: dict[str, int] = {}
     for item in results:
         summary[item["status"]] = summary.get(item["status"], 0) + 1

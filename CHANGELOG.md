@@ -2,6 +2,13 @@
 
 All notable changes to ADRP will be documented here.
 
+## 0.4.7 - 2026-12-13
+
+- `adrp pull` judges each new record together with the rest of the batch. A
+  record whose ancestor arrives in the same pull no longer loses standing
+  because of source order, and a dry run reports the same standing as the
+  accepting pull.
+
 ## 0.4.6 - 2026-12-13
 
 - `adrp ratify --help` explains that `--context-fingerprint` is the draft's

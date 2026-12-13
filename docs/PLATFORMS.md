@@ -106,6 +106,10 @@ adrp pull --registry .github/decisions --destination .github/decisions/imported 
   sidecar with the source URL, ETag, digest and standing;
 - marks a version it has seen before `unchanged`, and reports a `conflict` if
   the bytes of an already imported immutable version change upstream;
+- judges each new record together with the others fetched in the same pull,
+  so a statute and the constitution it derives from can arrive together in
+  any source order, and `--dry-run` with the acceptance flags reports the
+  standing the accepting pull will grant;
 - accepts a record only when its standing is granted and the acceptance flags
   are given; otherwise the snapshot is kept as `needs_review`;
 - never accepts a meta-spine: the trust anchor changes only through a reviewed

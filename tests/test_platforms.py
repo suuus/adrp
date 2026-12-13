@@ -386,6 +386,27 @@ class PlatformTest(unittest.TestCase):
         spine_result = next(item for item in spine_pull["results"] if item.get("decision_id") == "SPINE-001")
         self.assertNotEqual(spine_result.get("local_disposition"), "accepted")
 
+    def test_pull_judges_a_record_with_its_ancestor_from_the_same_batch(self) -> None:
+        mirror = self.root / "mirror" / "security"
+        mirror.mkdir(parents=True)
+        self.security = mirror.as_uri()
+        self.constitution()
+        parent = self.remote_ratified(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"])))
+        child = self.remote_ratified(self.draft("SEC-002", statute("security", ["identity"], ["SEC-001"])))
+        # The child sorts first, so it is fetched before its ancestor.
+        (mirror / "a-SEC-002.json").write_text(json.dumps(child))
+        (mirror / "b-SEC-001.json").write_text(json.dumps(parent))
+        destination = self.decisions / "imported"
+        flags = ("--confirm-scope", "--accept-authority", "--acceptance-basis", "registered", "--accepted-by", "owner", "--as-of", AS_OF)
+        base = ("pull", "--registry", str(self.decisions), "--destination", str(destination), "--authority", "security")
+        preview = self.ok(*base, "--dry-run", *flags)
+        self.assertEqual([item["standing"]["standing"] for item in preview["results"]], ["granted", "granted"])
+        pulled = self.ok(*base, *flags)
+        self.assertEqual(
+            [(item["decision_id"], item["local_disposition"]) for item in pulled["results"]],
+            [("SEC-002", "accepted"), ("SEC-001", "accepted")],
+        )
+
     def test_pull_with_federated_cross_tenant_token(self) -> None:
         self.constitution()
         self.publish_remote(self.security, self.remote_ratified(self.draft("SEC-001", statute("security", ["identity"], ["CONST-001"]))))
