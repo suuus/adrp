@@ -610,5 +610,109 @@ class DecisionRecordsTest(unittest.TestCase):
             self.assertIn("fingerprint does not match", checked.stderr)
 
 
+class NewCommandTest(unittest.TestCase):
+    run_cli = DecisionRecordsTest.run_cli
+    scope = "customer platform account operations"
+
+    def scaffold(self, output: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+        return self.run_cli(
+            "new",
+            "--decision-id",
+            "ADR-CUSTOMER-ACCOUNT-OPS",
+            "--statement",
+            "Agents may read sign-in history but must ask before resetting passwords.",
+            "--scope",
+            self.scope,
+            "--output",
+            str(output),
+            *extra,
+        )
+
+    def test_scaffold_ratifies_resolves_and_answers_autonomy(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.json"
+            created = self.scaffold(
+                draft,
+                "--owner",
+                "Customer Platform team",
+                "--authority-status",
+                "user-confirmed",
+                "--proceed",
+                "Read a customer's sign-in history",
+                "--always-ask",
+                "Reset a customer's password",
+                "--never",
+                "Delete a customer account",
+                "--control",
+                "unit-tests:unit-tests-assessment",
+            )
+            self.assertEqual(created.returncode, 0, created.stderr)
+            summary = json.loads(created.stdout)
+            record = json.loads(draft.read_text(encoding="utf-8"))
+            self.assertEqual(summary["path"], str(draft))
+            self.assertEqual(record["status"], "draft")
+            self.assertIsNone(record["ratification"])
+            self.assertEqual(record["authority"]["deciders"], [])
+            self.assertEqual(record["rationale"], "unknown")
+            self.assertIn("Rationale has not been recorded", record["gaps"])
+            self.assertEqual(
+                record["execution_contract"]["controls"],
+                [{"gate_id": "unit-tests", "evidence_requirement_id": "unit-tests-assessment",
+                  "required_result": "passed", "blocking": True}],
+            )
+            self.assertEqual(self.run_cli("validate", "--target", str(draft)).returncode, 0)
+            digest = self.run_cli("fingerprint", "--target", str(draft)).stdout.strip()
+            self.assertEqual(digest, summary["fingerprint"])
+
+            ratified = root / "ratified" / "record.json"
+            result = self.run_cli(
+                "ratify", "--target", str(draft), "--output", str(ratified),
+                "--confirmed-by", "lead@example.com", "--approval-meaning", "Approved.",
+                "--context-fingerprint", digest, "--confirm-execution-contract",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            resolved = json.loads(self.run_cli("resolve", str(ratified.parent), "--scope", self.scope).stdout)
+            self.assertEqual([item["decision_id"] for item in resolved["active"]], ["ADR-CUSTOMER-ACCOUNT-OPS"])
+            for action, outcome in (
+                ("Read a customer's sign-in history", "PROCEED"),
+                ("Reset a customer's password", "ALWAYS_ASK"),
+                ("Delete a customer account", "NEVER"),
+            ):
+                answer = self.run_cli("autonomy", str(ratified.parent), "--scope", self.scope, "--action", action)
+                self.assertEqual(json.loads(answer.stdout)["outcome"], outcome)
+
+    def test_without_controls_is_unresolved_and_not_ratifiable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            draft = Path(directory) / "draft.json"
+            self.assertEqual(self.scaffold(draft).returncode, 0)
+            record = json.loads(draft.read_text(encoding="utf-8"))
+            self.assertEqual(record["execution_contract"]["disposition"], "unresolved")
+            self.assertEqual(record["authority"]["authority_status"], "unknown")
+            self.assertIsNone(record["authority"]["decision_owner"])
+            result = self.run_cli(
+                "ratify", "--target", str(draft), "--output", str(Path(directory) / "r.json"),
+                "--confirmed-by", "lead", "--approval-meaning", "Approved.",
+                "--context-fingerprint", "sha256:" + "c" * 64, "--confirm-execution-contract",
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("unresolved", result.stderr)
+
+    def test_rejects_bad_input_and_refuses_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            draft = Path(directory) / "draft.json"
+            bad_id = self.run_cli("new", "--decision-id", "adr-1", "--statement", "x", "--scope", "y",
+                                  "--output", str(draft))
+            self.assertEqual(bad_id.returncode, 2)
+            self.assertIn("--decision-id", bad_id.stderr)
+            bad_control = self.scaffold(draft, "--control", "unit-tests")
+            self.assertEqual(bad_control.returncode, 2)
+            self.assertFalse(draft.exists())
+            self.assertEqual(self.scaffold(draft).returncode, 0)
+            again = self.scaffold(draft)
+            self.assertEqual(again.returncode, 2)
+            self.assertIn("refusing to overwrite", again.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

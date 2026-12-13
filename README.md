@@ -120,6 +120,11 @@ The runtime has no third-party dependencies.
 
 ```bash
 # One record
+adrp new --decision-id ADR-0001 --statement "…" --scope "…" \
+  [--title …] [--owner …] [--authority-status user-confirmed] \
+  [--proceed …] [--always-ask …] [--never …] \
+  [--control GATE_ID:EVIDENCE_REQUIREMENT_ID | --no-additional-controls "basis"] \
+  [--source-uri …] --output draft.json      # scaffold a valid draft; gaps list what is missing
 adrp validate --target record.json
 adrp fingerprint --target record.json
 adrp assess --target record.json

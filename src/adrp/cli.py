@@ -28,7 +28,7 @@ from adrp import graph, server, signing, telemetry  # noqa: E402
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -2079,6 +2079,196 @@ def check_source_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_control(value: str) -> tuple[str, str]:
+    gate_id, separator, requirement_id = value.partition(":")
+    fail(
+        bool(separator) and bool(gate_id.strip()) and bool(requirement_id.strip()),
+        f"--control must be GATE_ID:EVIDENCE_REQUIREMENT_ID, got {value!r}",
+    )
+    return gate_id.strip(), requirement_id.strip()
+
+
+def scaffold_record(args: argparse.Namespace) -> dict[str, Any]:
+    """Build a draft that states only what was supplied; everything else is an honest unknown."""
+    fail(
+        isinstance(args.decision_id, str) and DECISION_ID.fullmatch(args.decision_id) is not None,
+        f"--decision-id must match {DECISION_ID.pattern}",
+    )
+    text(args.statement, "--statement")
+    fail(args.title is None or bool(args.title.strip()), "--title must be non-empty text")
+    scopes = [value.strip() for value in args.scope]
+    fail(all(scopes), "--scope must be non-empty text")
+    fail(len(scopes) == len({normalize_text(value) for value in scopes}), "--scope must not repeat")
+    fail(args.owner is None or bool(args.owner.strip()), "--owner must be non-empty text")
+    for flag, values in (("--proceed", args.proceed), ("--always-ask", args.always_ask), ("--never", args.never)):
+        fail(all(value.strip() for value in values), f"{flag} must be non-empty text")
+    controls = [parse_control(value) for value in args.control]
+    fail(len(controls) == len(set(controls)), "--control must not repeat")
+    fail(
+        not (controls and args.no_additional_controls is not None),
+        "use either --control or --no-additional-controls, not both",
+    )
+    if args.no_additional_controls is not None:
+        text(args.no_additional_controls, "--no-additional-controls")
+
+    now = utc_now()
+    gaps: list[str] = []
+    if args.title is None:
+        gaps.append("Title defaults to the decision statement; supply a short title")
+    gaps.append("Problem context has not been recorded")
+    gaps.append("Stakeholders and concerns have not been recorded")
+    gaps.append("Decision drivers have not been recorded")
+    gaps.append("Alternatives considered have not been recorded; only the stated decision is listed")
+    gaps.append("Rationale has not been recorded")
+    gaps.append("Security, cost, compliance, and operations trade-offs have not been assessed")
+    if args.owner is None:
+        gaps.append("Decision owner has not been identified")
+    gaps.append("Deciders and approvers have not been identified")
+    if args.authority_status not in {"authoritative", "user-confirmed"}:
+        gaps.append(
+            f"Authority status is {args.authority_status}; resolve treats the record as active only when it is "
+            "authoritative or user-confirmed"
+        )
+    if args.source_uri is None:
+        gaps.append("Source of the decision has not been recorded")
+    gaps.append("Review date, expiry, and review triggers have not been set")
+    gaps.append("Consequences and follow-up actions have not been recorded")
+    gaps.append("Implementation policy, artifact, and evidence references have not been recorded")
+    if not (args.proceed or args.always_ask or args.never):
+        gaps.append("Autonomy boundaries have not been stated")
+    if controls:
+        gaps.append("Proposed control mapping must be confirmed by a human at ratification")
+        contract = {
+            "disposition": "mapped_controls",
+            "controls": [
+                {
+                    "gate_id": gate_id,
+                    "evidence_requirement_id": requirement_id,
+                    "required_result": "passed",
+                    "blocking": True,
+                }
+                for gate_id, requirement_id in controls
+            ],
+            "basis": "Proposed at drafting; a human must confirm this mapping at ratification "
+            "with --confirm-execution-contract.",
+        }
+    elif args.no_additional_controls is not None:
+        contract = {"disposition": "no_additional_controls", "controls": [], "basis": args.no_additional_controls}
+    else:
+        gaps.append(
+            "Execution contract is unresolved; map controls or confirm no additional controls before ratification"
+        )
+        contract = {
+            "disposition": "unresolved",
+            "controls": [],
+            "basis": "Control coverage has not been classified.",
+        }
+
+    unknown_tradeoff = {"impact": "unknown", "summary": "unknown", "evidence_refs": [], "accepted_risks": []}
+    source_id = "src-decision"
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "decision_id": args.decision_id,
+        "record_id": str(uuid.uuid4()),
+        "record_version": 1,
+        "status": "draft",
+        "title": args.title.strip() if args.title else args.statement.strip(),
+        "decision_statement": args.statement.strip(),
+        "context": {"problem": "unknown", "scope": scopes, "stakeholders": [], "concerns": []},
+        "drivers": [],
+        "alternatives": [
+            {
+                "id": "stated-decision",
+                "title": args.title.strip() if args.title else args.statement.strip(),
+                "description": args.statement.strip(),
+                "benefits": [],
+                "drawbacks": [],
+                "rejection_reason": None,
+            }
+        ],
+        "selected_alternative": "stated-decision",
+        "rationale": "unknown",
+        "tradeoffs": {key: copy.deepcopy(unknown_tradeoff) for key in ("security", "cost", "compliance", "operations")},
+        "authority": {
+            "authority_status": args.authority_status,
+            "decision_owner": args.owner.strip() if args.owner else None,
+            "deciders": [],
+            "approvers": [],
+            "delegation_ref": None,
+        },
+        "provenance": {
+            "sources": [
+                {
+                    "id": source_id,
+                    "uri": args.source_uri or "unknown",
+                    "title": None,
+                    "authority_status": args.authority_status if args.source_uri else "unknown",
+                    "digest": None,
+                }
+            ],
+            "activities": [
+                {
+                    "id": "activity-scaffold",
+                    "type": "generation",
+                    "timestamp": now,
+                    "used": [source_id],
+                    "associated_agents": ["agent-adrp-new"],
+                }
+            ],
+            "agents": [
+                {
+                    "id": "agent-adrp-new",
+                    "type": "software-agent",
+                    "name": f"adrp {VERSION} new",
+                    "role": "draft scaffold generator",
+                    "acted_on_behalf_of": None,
+                }
+            ],
+        },
+        "lifecycle": {
+            "created_at": now,
+            "effective_at": None,
+            "review_by": None,
+            "expires_at": None,
+            "review_triggers": [],
+        },
+        "consequences": {"positive": [], "negative": [], "risks": [], "actions": []},
+        "implementation": {"policy_refs": [], "artifact_refs": [], "evidence_refs": []},
+        "execution_contract": contract,
+        "relationships": {
+            "revises": None,
+            "supersedes": None,
+            "invalidates": None,
+            "implements": [],
+            "depends_on": [],
+        },
+        "autonomy": {
+            "proceed": [value.strip() for value in args.proceed],
+            "always_ask": [value.strip() for value in args.always_ask],
+            "never": [value.strip() for value in args.never],
+        },
+        "gaps": gaps,
+        "ratification": None,
+    }
+
+
+def new_command(args: argparse.Namespace) -> int:
+    record = scaffold_record(args)
+    validate_record(record)
+    output = Path(args.output)
+    atomic_create(output, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps({
+        "path": str(output),
+        "decision_id": record["decision_id"],
+        "record_id": record["record_id"],
+        "status": record["status"],
+        "fingerprint": fingerprint(record),
+        "execution_contract": record["execution_contract"]["disposition"],
+        "gaps": record["gaps"],
+    }, ensure_ascii=False))
+    return 0
+
+
 def fingerprint_command(args: argparse.Namespace) -> int:
     record = read_record(Path(args.target))
     validate_record(record)
@@ -3223,6 +3413,45 @@ def parser() -> argparse.ArgumentParser:
     check_source.add_argument("--source-etag")
     check_source.add_argument("--update-metadata", action="store_true")
     check_source.set_defaults(handler=check_source_command)
+
+    new = commands.add_parser(
+        "new",
+        help="scaffold a valid, ratifiable draft record from the facts you have",
+        description=(
+            "Write a canonical ape-decision-record/v1 draft. Fields you do not supply are honest unknowns "
+            "listed in gaps. Pass --control or --no-additional-controls to make the draft ratifiable, and "
+            "--authority-status user-confirmed or authoritative so resolve treats the ratified record as active."
+        ),
+    )
+    new.add_argument("--decision-id", required=True, help=f"stable identifier matching {DECISION_ID.pattern}")
+    new.add_argument("--title", help="short title; defaults to the decision statement")
+    new.add_argument("--statement", required=True, help="the decision as stated by its authority")
+    new.add_argument("--scope", action="append", required=True, help="applicable scope (repeatable)")
+    new.add_argument("--owner", help="decision owner or authority team")
+    new.add_argument(
+        "--authority-status",
+        choices=sorted(AUTHORITY_STATUSES),
+        default="unknown",
+        help="standing of the decision; resolve needs authoritative or user-confirmed (default: unknown)",
+    )
+    new.add_argument("--proceed", action="append", default=[], help="action agents may take (repeatable)")
+    new.add_argument("--always-ask", action="append", default=[], help="action needing a human (repeatable)")
+    new.add_argument("--never", action="append", default=[], help="forbidden action (repeatable)")
+    new.add_argument(
+        "--control",
+        action="append",
+        default=[],
+        metavar="GATE_ID:EVIDENCE_REQUIREMENT_ID",
+        help="proposed blocking control requiring a passed result (repeatable)",
+    )
+    new.add_argument(
+        "--no-additional-controls",
+        metavar="BASIS",
+        help="classify the contract as needing no additional controls, with this basis",
+    )
+    new.add_argument("--source-uri", help="literal location of the source of the decision")
+    new.add_argument("--output", required=True, help="new file path; never overwritten")
+    new.set_defaults(handler=new_command)
 
     digest = commands.add_parser("fingerprint", help="fingerprint the canonical decision payload")
     digest.add_argument("--target", required=True)

@@ -44,6 +44,8 @@ ratification, or immutable creation.
 - Never invent owners, approvers, alternatives, dates, risks, evidence, or
   acceptance.
 - Candidates and drafts are inactive.
+- Scaffold drafts with `adrp new`, then edit only evidenced fields. Never read
+  the installed `adrp` package source to learn the record format.
 - Human approval and agent generation are separate provenance activities.
 - Imported records remain byte-for-byte unchanged; local metadata is sidecar-only.
 - External approval does not establish local applicability.

@@ -79,7 +79,9 @@ An authoring agent should:
    mark it unresolved; the proposal is advisory and does not certify compliance;
 6. expose alternatives, authority, trade-offs, autonomy, lifecycle, and gaps;
 7. ask the human to choose `Draft`, `Revise`, or `Skip`;
-8. create a draft with `ratification: null`;
+8. scaffold the draft with `adrp new` (status `draft`, `ratification: null`,
+   honest unknowns listed in `gaps`), then edit only fields backed by evidence;
+   never read the installed `adrp` package source to learn the format;
 9. run `adrp validate`;
 10. run `adrp fingerprint`;
 11. report the draft and proposed contract as inactive.

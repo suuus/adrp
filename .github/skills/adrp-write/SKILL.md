@@ -6,7 +6,7 @@ description: >-
   NOT USE FOR: generic goals, facts, silent ratification, or invented policy.
 license: MIT
 metadata:
-  version: 0.1.0
+  version: 0.2.0
   user-invocable: true
 ---
 
@@ -31,12 +31,37 @@ literal source locations. Classify source authority separately from location.
    compliance. The contract is a proposal until a human confirms it at
    ratification.
 6. Ask `Draft`, `Revise`, or `Skip`.
-7. On `Draft`, write canonical JSON under a user-approved path with status
-   `draft` and `ratification:null`.
-8. Use `unknown`, `null`, empty arrays, or `gaps` for missing information.
+7. On `Draft`, scaffold the record with `adrp new` under a user-approved path.
+   It writes canonical JSON with status `draft`, `ratification:null`, a fresh
+   `record_id`, honest unknowns (`unknown`, `null`, empty arrays), and the
+   missing information in `gaps`. It refuses to overwrite an existing file.
+
+   ```bash
+   adrp new --decision-id ADR-EXAMPLE --title "Short title" \
+     --statement "The decision as stated by its authority." \
+     --scope "exact scope" [--scope …] [--owner "Owning team"] \
+     [--authority-status user-confirmed|authoritative|advisory|conflicting|unknown] \
+     [--proceed "action"] [--always-ask "action"] [--never "action"] \
+     [--control GATE_ID:EVIDENCE_REQUIREMENT_ID … | --no-additional-controls "basis"] \
+     [--source-uri "literal source location"] --output <draft.json>
+   ```
+
+   - `--control` proposes a blocking `mapped_controls` entry requiring
+     `passed`; `--no-additional-controls` records a deliberate
+     `no_additional_controls` basis. Without either the contract is
+     `unresolved` and `adrp ratify` refuses it.
+   - `--authority-status` defaults to `unknown`. `adrp resolve` treats a
+     ratified record as active only when it is `authoritative` or
+     `user-confirmed`; set it only when the user or source establishes it.
+8. Then edit only the fields you have evidence for (problem, stakeholders,
+   drivers, alternatives, rationale, trade-offs, deciders, sources, lifecycle,
+   consequences, implementation, relationships) and remove each gap you close.
+   Leave the rest as scaffolded. Do not read the installed `adrp` package
+   source to learn the format; use `adrp new`, `adrp new --help`, and the
+   validator's error messages.
 9. Run `adrp validate --target <draft>` and `adrp fingerprint --target <draft>`.
-10. Report the proposed contract, path, identity, fingerprint, and that the
-    draft is inactive.
+10. Report the proposed contract, path, identity, fingerprint, remaining gaps,
+    and that the draft is inactive.
 
 Never invent authority, people, dates, evidence, policy, or alternatives.
 Validation failure leaves no success claim. Do not ratify, commit, or push.

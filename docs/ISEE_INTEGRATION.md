@@ -88,7 +88,8 @@ remain next to its native trace, such as Git-Ape's deployment directory.
 
 ### 1. Intent: write and ratify ADRP
 
-Create a draft containing:
+Scaffold a draft with `adrp new` (see `adrp new --help`), then complete it
+with evidence for:
 
 - decision statement and exact scope;
 - authority and provenance;

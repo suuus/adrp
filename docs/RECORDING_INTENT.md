@@ -642,7 +642,8 @@ must not silently manufacture authority or claim ratification.
    explicit or strongly evidenced.
 6. Present the candidate to a human with sources, standing, alternatives,
    trade-offs, autonomy effects, lifecycle, and gaps.
-7. On "Draft", create canonical JSON with status draft and ratification null.
+7. On "Draft", scaffold canonical JSON with `adrp new` (status draft,
+   ratification null), then edit only fields backed by evidence.
 8. Use unknown, null, empty arrays, or gaps for missing information.
 9. Run deterministic validation and fingerprinting.
 10. Do not activate, ratify, commit, or push unless the relevant workflow and
@@ -1093,6 +1094,26 @@ Do not:
 ---
 
 ## 15. Command reference
+
+### Scaffold a draft
+
+```bash
+adrp new \
+  --decision-id ADR-SECURITY-GATE \
+  --title "Require security review before production deployment" \
+  --statement "Every production deployment requires a passing security gate." \
+  --scope "production deployments" \
+  --owner "Security" \
+  --never "Deploy to production while a blocking security finding remains unresolved" \
+  --control security-gate:SECURITY-GATE-RESULT \
+  --output .github/decisions/drafts/ADR-SECURITY-GATE.json
+```
+
+Unsupplied fields become `unknown`, `null`, or empty arrays and are listed in
+`gaps`. Without `--control` or `--no-additional-controls` the contract is
+`unresolved` and cannot be ratified. `--authority-status` defaults to
+`unknown`; `adrp resolve` only activates `authoritative` or `user-confirmed`
+records.
 
 ### Validate a draft
 

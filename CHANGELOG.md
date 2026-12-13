@@ -2,6 +2,25 @@
 
 All notable changes to ADRP will be documented here.
 
+## 0.4.5 - 2026-12-13
+
+### Added
+
+- `adrp new`: scaffold a canonical `ape-decision-record/v1` draft from the
+  facts supplied on the command line (decision id, statement, scope, owner,
+  authority status, autonomy actions, proposed controls, source URI). Every
+  other field is an honest unknown listed in `gaps`; no people, alternatives,
+  rationale, or evidence are invented. `--control GATE:REQUIREMENT` proposes a
+  blocking `mapped_controls` entry and `--no-additional-controls BASIS` records
+  that disposition, so the draft can be ratified; otherwise the contract is
+  `unresolved`. `--authority-status` lets a confirmed record resolve as active.
+  Refuses to overwrite and prints the path and fingerprint.
+
+### Changed
+
+- `adrp-write` skill and drafting docs: scaffold with `adrp new`, then edit only
+  evidenced fields; never read the installed package source to learn the format.
+
 ## 0.4.4 - 2026-12-11
 
 ### Added
