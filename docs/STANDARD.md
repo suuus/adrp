@@ -52,9 +52,10 @@ generated from canonical JSON and is never the signing or fingerprinting source.
 Repository layout:
 
 ```text
+.github/decision-drafts/
+└── ADR-0001.json
+
 .github/decisions/
-├── drafts/
-│   └── ADR-0001.json
 ├── imported/
 │   └── ADR-0042/
 │       ├── v003.json
@@ -64,7 +65,8 @@ Repository layout:
     └── v001.md
 ```
 
-Drafts are mutable and must not be treated as active policy. Ratified versions
+Drafts are mutable, live in `.github/decision-drafts/` outside the governed
+`.github/decisions/` directory, and must not be treated as active policy. Ratified versions
 are immutable. A correction creates a new record version; a materially different
 choice creates a new logical decision that `supersedes` the previous decision.
 
@@ -179,7 +181,7 @@ adrp check-source \
   --target <refreshed-source.json> --metadata <imported/vNNN.source.json>
 adrp fingerprint --target <record.json>
 adrp ratify \
-  --target <draft.json> --output <vNNN.json> \
+  --target .github/decision-drafts/<ID>.json --output .github/decisions/<ID>/vNNN.json \
   --confirmed-by "<identity>" --approval-meaning "<meaning>" \
   --context-fingerprint "sha256:<digest>" \
   --confirm-execution-contract

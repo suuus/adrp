@@ -94,7 +94,7 @@ class GovernanceTest(unittest.TestCase):
         return record
 
     def ratify(self, root: Path, record: dict[str, Any], *, ratifier_domain: str = "audit") -> Path:
-        draft = root / "drafts" / f"{record['decision_id']}.json"
+        draft = root / "decision-drafts" / f"{record['decision_id']}.json"
         output = root / "decisions" / f"{record['decision_id']}.v001.json"
         draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text(json.dumps(record), encoding="utf-8")

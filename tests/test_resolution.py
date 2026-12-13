@@ -40,7 +40,10 @@ class ResolutionTest(unittest.TestCase):
         record["context"]["scope"] = scope or ["production deployments"]
         record["relationships"]["depends_on"] = depends_on or []
         record["relationships"]["supersedes"] = supersedes
-        draft = root / "drafts" / f"{decision_id}-v{version:03d}.json"
+        # Drafts live outside the governed decisions directory, as in .github/decision-drafts/.
+        drafts = tempfile.TemporaryDirectory()
+        self.addCleanup(drafts.cleanup)
+        draft = Path(drafts.name) / f"{decision_id}-v{version:03d}.json"
         output = root / decision_id / f"v{version:03d}.json"
         draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text(json.dumps(record), encoding="utf-8")
@@ -200,7 +203,7 @@ class ResolutionTest(unittest.TestCase):
             self.assertEqual(verified.returncode, 0, verified.stderr)
             verify_payload = json.loads(verified.stdout)
             self.assertTrue(verify_payload["valid"])
-            self.assertEqual(verify_payload["summary"]["records"], 4)
+            self.assertEqual(verify_payload["summary"]["records"], 2)
 
     def test_verify_set_require_ratified_rejects_drafts(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

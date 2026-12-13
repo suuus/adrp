@@ -46,6 +46,8 @@ ratification, or immutable creation.
 - Candidates and drafts are inactive.
 - Scaffold drafts with `adrp new`, then edit only evidenced fields. Never read
   the installed `adrp` package source to learn the record format.
+- Drafts live in `.github/decision-drafts/<ID>.json`, never under the governed
+  `.github/decisions/` directory; only ratified records go there.
 - Human approval and agent generation are separate provenance activities.
 - Imported records remain byte-for-byte unchanged; local metadata is sidecar-only.
 - External approval does not establish local applicability.

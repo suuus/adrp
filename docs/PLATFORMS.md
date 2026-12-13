@@ -552,7 +552,7 @@ either check fails, resolution reports an error, autonomy answers
 adrp keys export --key-id https://contoso-intent.vault.azure.net/keys/adrp/0123…
 
 # Ratify: proves the signed-in Entra user, checks the ratifier group, signs in Key Vault.
-adrp ratify --target draft.json --output .github/decisions/SEC-014.v001.json \
+adrp ratify --target .github/decision-drafts/SEC-014.json --output .github/decisions/SEC-014.v001.json \
   --confirmed-by alex@contoso.com --ratifier-domain security-council \
   --approval-meaning "Approved for production identity." \
   --context-fingerprint sha256:… --confirm-execution-contract \

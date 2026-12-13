@@ -31,7 +31,12 @@ literal source locations. Classify source authority separately from location.
    compliance. The contract is a proposal until a human confirms it at
    ratification.
 6. Ask `Draft`, `Revise`, or `Skip`.
-7. On `Draft`, scaffold the record with `adrp new` under a user-approved path.
+7. On `Draft`, scaffold the record with `adrp new` at
+   `.github/decision-drafts/<ID>.json`. Drafts always go there, never under
+   `.github/decisions/`: ISEE digests that governed directory, so a changing
+   draft makes preflight stale and would share identity with its ratified
+   copy. Ratified records go under `.github/decisions/` (for example
+   `.github/decisions/<ID>/v001.json`), written only by `adrp ratify`.
    It writes canonical JSON with status `draft`, `ratification:null`, a fresh
    `record_id`, honest unknowns (`unknown`, `null`, empty arrays), and the
    missing information in `gaps`. It refuses to overwrite an existing file.
@@ -43,7 +48,8 @@ literal source locations. Classify source authority separately from location.
      [--authority-status user-confirmed|authoritative|advisory|conflicting|unknown] \
      [--proceed "action"] [--always-ask "action"] [--never "action"] \
      [--control GATE_ID:EVIDENCE_REQUIREMENT_ID … | --no-additional-controls "basis"] \
-     [--source-uri "literal source location"] --output <draft.json>
+     [--source-uri "literal source location"] \
+     --output .github/decision-drafts/ADR-EXAMPLE.json
    ```
 
    - `--control` proposes a blocking `mapped_controls` entry requiring

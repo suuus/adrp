@@ -20,6 +20,10 @@ All notable changes to ADRP will be documented here.
 
 - `adrp-write` skill and drafting docs: scaffold with `adrp new`, then edit only
   evidenced fields; never read the installed package source to learn the format.
+- Drafts now live in `.github/decision-drafts/<ID>.json` instead of
+  `.github/decisions/drafts/`, outside the governed directory ISEE digests, so
+  editing a draft no longer makes preflight stale or shares identity with its
+  ratified copy. Docs, skills, agent, README, and test examples updated.
 
 ## 0.4.4 - 2026-12-11
 

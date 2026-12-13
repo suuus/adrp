@@ -260,7 +260,7 @@ class PlatformTest(unittest.TestCase):
         return record
 
     def ratify(self, record: dict[str, Any], *extra: str, output: Path | None = None, confirmed_by: str = "independent reviewer") -> subprocess.CompletedProcess[str]:
-        draft = self.root / "drafts" / f"{record['decision_id']}-{uuid.uuid4()}.json"
+        draft = self.root / "decision-drafts" / f"{record['decision_id']}-{uuid.uuid4()}.json"
         draft.parent.mkdir(parents=True, exist_ok=True)
         draft.write_text(json.dumps(record), encoding="utf-8")
         output = output or self.decisions / f"{record['decision_id']}.v001.json"

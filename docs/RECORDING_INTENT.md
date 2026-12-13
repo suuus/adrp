@@ -241,9 +241,10 @@ may contribute active decision context.
 ## 4. Repository layout and immutability
 
 ```text
+.github/decision-drafts/
+└── ADR-SECURITY-GATE.json
+
 .github/decisions/
-├── drafts/
-│   └── ADR-SECURITY-GATE.json
 ├── imported/
 │   └── ADR-DATA-RESIDENCY/
 │       ├── v003.json
@@ -255,8 +256,11 @@ may contribute active decision context.
 
 ### Drafts
 
-`.github/decisions/drafts/*.json`
+`.github/decision-drafts/<decision-id>.json`
 
+- Outside the governed `.github/decisions/` directory: ISEE digests that
+  directory, so a changing draft would make preflight stale, and a draft would
+  share its identity with the ratified copy.
 - Mutable while the choice is being clarified.
 - Must have `ratification: null`.
 - May have status `discovered`, `draft`, or `under-review`.
@@ -596,7 +600,7 @@ incident findings.
 
 ```bash
 adrp validate \
-  --target .github/decisions/drafts/ADR-SECURITY-GATE.json
+  --target .github/decision-drafts/ADR-SECURITY-GATE.json
 ```
 
 Validation is necessary but not sufficient. It proves that the record satisfies
@@ -1106,7 +1110,7 @@ adrp new \
   --owner "Security" \
   --never "Deploy to production while a blocking security finding remains unresolved" \
   --control security-gate:SECURITY-GATE-RESULT \
-  --output .github/decisions/drafts/ADR-SECURITY-GATE.json
+  --output .github/decision-drafts/ADR-SECURITY-GATE.json
 ```
 
 Unsupplied fields become `unknown`, `null`, or empty arrays and are listed in
@@ -1119,14 +1123,14 @@ records.
 
 ```bash
 adrp validate \
-  --target .github/decisions/drafts/ADR-SECURITY-GATE.json
+  --target .github/decision-drafts/ADR-SECURITY-GATE.json
 ```
 
 ### Calculate its canonical fingerprint
 
 ```bash
 adrp fingerprint \
-  --target .github/decisions/drafts/ADR-SECURITY-GATE.json
+  --target .github/decision-drafts/ADR-SECURITY-GATE.json
 ```
 
 ### Assess status, dates, and authority
@@ -1145,7 +1149,7 @@ are needed when applicable. Unresolved contracts stay in draft:
 
 ```bash
 adrp ratify \
-  --target .github/decisions/drafts/ADR-SECURITY-GATE.json \
+  --target .github/decision-drafts/ADR-SECURITY-GATE.json \
   --output .github/decisions/ADR-SECURITY-GATE/v001.json \
   --confirmed-by "current user" \
   --authority-role "platform owner" \

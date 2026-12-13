@@ -34,7 +34,9 @@ domain, topics, and `derives_from`, and confirm that the ratifier sits outside t
 proposing domain, is not a decider or the owner, and that `expires_at` is set.
 
 - **Approve:** run `adrp ratify --confirm-execution-contract` (plus
-  `--ratifier-domain <domain>` for governed records) to a new `vNNN.json`, run
+  `--ratifier-domain <domain>` for governed records) from the draft in
+  `.github/decision-drafts/<ID>.json` to a new
+  `.github/decisions/<ID>/vNNN.json`, run
   `adrp validate --require-ratified`, then `adrp render` to a new Markdown view.
   When the meta-spine has a `ratification_policy`, also pass
   `--registry <decision paths>`, and `--verify-identity entra` and/or

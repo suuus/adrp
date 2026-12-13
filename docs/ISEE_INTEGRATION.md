@@ -59,8 +59,9 @@ orchestrate the handoff explicitly.
 ```text
 .
 ├── .github/
+│   ├── decision-drafts/
+│   │   └── ADR-SECURITY-GATE.json
 │   └── decisions/
-│       ├── drafts/
 │       └── ADR-SECURITY-GATE/
 │           └── v001.json
 ├── architecture/
@@ -105,10 +106,10 @@ with evidence for:
 Validate and ratify it:
 
 ```bash
-adrp validate --target .github/decisions/drafts/ADR-SECURITY-GATE.json
+adrp validate --target .github/decision-drafts/ADR-SECURITY-GATE.json
 
 adrp ratify \
-  --target .github/decisions/drafts/ADR-SECURITY-GATE.json \
+  --target .github/decision-drafts/ADR-SECURITY-GATE.json \
   --output .github/decisions/ADR-SECURITY-GATE/v001.json \
   --confirmed-by "current user" \
   --approval-meaning "Approved for production deployments." \

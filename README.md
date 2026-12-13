@@ -124,7 +124,7 @@ adrp new --decision-id ADR-0001 --statement "…" --scope "…" \
   [--title …] [--owner …] [--authority-status user-confirmed] \
   [--proceed …] [--always-ask …] [--never …] \
   [--control GATE_ID:EVIDENCE_REQUIREMENT_ID | --no-additional-controls "basis"] \
-  [--source-uri …] --output draft.json      # scaffold a valid draft; gaps list what is missing
+  [--source-uri …] --output .github/decision-drafts/ADR-0001.json   # drafts stay outside .github/decisions/
 adrp validate --target record.json
 adrp fingerprint --target record.json
 adrp assess --target record.json
@@ -134,8 +134,8 @@ adrp validate-quality --target source-intake-quality.json
 
 # Immutable lifecycle operations
 adrp ratify \
-  --target draft.json \
-  --output decisions/ADR-0001/v001.json \
+  --target .github/decision-drafts/ADR-0001.json \
+  --output .github/decisions/ADR-0001/v001.json \
   --confirmed-by "current user" \
   --approval-meaning "Approved for the recorded scope." \
   --context-fingerprint "sha256:<digest>" \
