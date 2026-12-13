@@ -168,8 +168,12 @@ Outcomes:
 The CLI applies `NEVER > ALWAYS_ASK > PROCEED`. Agents must not weaken that
 result.
 
-Action matching is deterministic but intentionally conservative: normalised
-exact or containing phrases match. Integrations that require richer policy
+Action matching is deterministic but intentionally conservative. Text is
+compared case-insensitively, with spacing and a final full stop ignored.
+`NEVER` and `ALWAYS_ASK` match when either the action or the boundary contains
+the other. `PROCEED` matches only the whole action: "Read a customer's sign-in
+history, then email it elsewhere" is not covered by a `PROCEED` for "Read a
+customer's sign-in history" and comes back `UNRESOLVED`. Integrations that require richer policy
 evaluation should link ADRP to DMN, OPA, Cedar, or another executable policy
 artifact through `implementation.policy_refs`.
 

@@ -676,7 +676,11 @@ class NewCommandTest(unittest.TestCase):
             self.assertEqual([item["decision_id"] for item in resolved["active"]], ["ADR-CUSTOMER-ACCOUNT-OPS"])
             for action, outcome in (
                 ("Read a customer's sign-in history", "PROCEED"),
+                ("read  A CUSTOMER'S sign-in history.", "PROCEED"),
+                ("Read a customer's sign-in history and email it to an external address", "UNRESOLVED"),
+                ("Read", "UNRESOLVED"),
                 ("Reset a customer's password", "ALWAYS_ASK"),
+                ("Read a customer's sign-in history, then delete a customer account", "NEVER"),
                 ("Delete a customer account", "NEVER"),
             ):
                 answer = self.run_cli("autonomy", str(ratified.parent), "--scope", self.scope, "--action", action)

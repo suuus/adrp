@@ -2,6 +2,18 @@
 
 All notable changes to ADRP will be documented here.
 
+## 0.4.9 - 2026-12-13
+
+### Fixed
+
+- **Security:** `PROCEED` no longer matches an action that merely contains, or
+  is contained in, a permitted statement. "Read a customer's sign-in history,
+  then delete the customer account" was answered `PROCEED` from a `PROCEED`
+  for "Read a customer's sign-in history", and so was the bare action "Read".
+  `PROCEED` now needs the whole action (case, spacing and a final full stop
+  ignored); anything else is `UNRESOLVED`. `NEVER` and `ALWAYS_ASK` still match
+  cautiously by containment.
+
 ## 0.4.8 - 2026-12-13
 
 - `adrp pull` reports a record that is already held locally, such as the

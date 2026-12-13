@@ -28,7 +28,7 @@ from adrp import graph, server, signing, telemetry  # noqa: E402
 SCHEMA_VERSION = "ape-decision-record/v1"
 SOURCE_SCHEMA_VERSION = "ape-decision-source/v1"
 QUALITY_SCHEMA_VERSION = "adrp-quality-assessment/v1"
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 FINGERPRINT = re.compile(r"^sha256:[0-9a-f]{64}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 STATUSES = {
@@ -907,9 +907,17 @@ def normalize_text(value: str) -> str:
     return " ".join(value.casefold().split())
 
 
-def action_matches(action: str, boundary: str) -> bool:
-    normalized_action = normalize_text(action)
-    normalized_boundary = normalize_text(boundary)
+def action_matches(action: str, boundary: str, *, exact: bool = False) -> bool:
+    """Whether an action falls under a recorded boundary.
+
+    NEVER and ALWAYS ASK match cautiously: either text containing the other is enough. PROCEED
+    grants autonomy, so it needs the whole action, ignoring case, spacing and a final full stop;
+    otherwise "<permitted action>, then <anything>" would be permitted too.
+    """
+    normalized_action = normalize_text(action).rstrip(".")
+    normalized_boundary = normalize_text(boundary).rstrip(".")
+    if exact:
+        return normalized_action == normalized_boundary
     return (
         normalized_action == normalized_boundary
         or normalized_action in normalized_boundary
@@ -3164,7 +3172,7 @@ def evaluate_autonomy(targets: list[str], scope: str | list[str], action: str, a
     for entry in resolution["active"]:
         for boundary in matches:
             for statement in entry["autonomy"][boundary]:
-                if action_matches(action, statement):
+                if action_matches(action, statement, exact=boundary == "proceed"):
                     matches[boundary].append(
                         {
                             "decision_id": entry["decision_id"],
