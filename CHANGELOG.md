@@ -2,6 +2,11 @@
 
 All notable changes to ADRP will be documented here.
 
+## 0.4.6 - 2026-12-13
+
+- `adrp ratify --help` explains that `--context-fingerprint` is the draft's
+  fingerprint from `adrp fingerprint --target DRAFT`.
+
 ## 0.4.5 - 2026-12-13
 
 ### Added
