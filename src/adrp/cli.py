@@ -2497,6 +2497,17 @@ def pull_sources(
         return clients["graph"]
 
     existing = imported_sidecars(destination)
+    imported_root = destination.resolve()
+    local: dict[str, Path] = {}
+    for path in discover_json_files(registry_targets):
+        if imported_root in path.parents:
+            continue
+        try:
+            found = read_record(path)
+        except DecisionRecordError:
+            continue
+        if isinstance(found, dict) and isinstance(found.get("record_id"), str):
+            local[found["record_id"]] = path
     pending: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
@@ -2520,6 +2531,10 @@ def pull_sources(
                 label_problem = record_label_problem(record, registry, item["label"])
                 if label_problem:
                     results.append({**outcome, "status": "rejected", "reason": label_problem})
+                    continue
+                if record["record_id"] in local:
+                    # Already held locally, such as the committed meta-spine; a second copy would duplicate it.
+                    results.append({**outcome, "status": "unchanged", "reason": f"already present at {local[record['record_id']]}"})
                     continue
                 digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
                 known = existing.get((record["record_id"], str(record["record_version"])))

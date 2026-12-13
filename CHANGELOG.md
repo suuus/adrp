@@ -8,6 +8,9 @@ All notable changes to ADRP will be documented here.
   record whose ancestor arrives in the same pull no longer loses standing
   because of source order, and a dry run reports the same standing as the
   accepting pull.
+- `adrp pull` reports a record that is already held locally, such as the
+  committed meta-spine also published on the board site, as `unchanged`.
+  It used to import a second copy, which broke `verify-set` and ISEE preflight.
 
 ## 0.4.6 - 2026-12-13
 

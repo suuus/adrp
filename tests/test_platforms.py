@@ -399,13 +399,18 @@ class PlatformTest(unittest.TestCase):
         destination = self.decisions / "imported"
         flags = ("--confirm-scope", "--accept-authority", "--acceptance-basis", "registered", "--accepted-by", "owner", "--as-of", AS_OF)
         base = ("pull", "--registry", str(self.decisions), "--destination", str(destination), "--authority", "security")
+        # The registry's own meta-spine, published alongside, is already held locally.
+        (mirror / "c-SPINE-001.json").write_text((self.decisions / "SPINE-001.v001.json").read_text())
         preview = self.ok(*base, "--dry-run", *flags)
+        self.assertEqual(preview["results"][-1]["status"], "unchanged")
+        preview["results"].pop()
         self.assertEqual([item["standing"]["standing"] for item in preview["results"]], ["granted", "granted"])
         pulled = self.ok(*base, *flags)
         self.assertEqual(
-            [(item["decision_id"], item["local_disposition"]) for item in pulled["results"]],
-            [("SEC-002", "accepted"), ("SEC-001", "accepted")],
+            [(item["decision_id"], item.get("local_disposition", item["status"])) for item in pulled["results"]],
+            [("SEC-002", "accepted"), ("SEC-001", "accepted"), ("SPINE-001", "unchanged")],
         )
+        self.assertFalse((destination / "SPINE-001").exists())
 
     def test_pull_with_federated_cross_tenant_token(self) -> None:
         self.constitution()
@@ -500,7 +505,8 @@ class PlatformTest(unittest.TestCase):
             "--authority", "business", "--dry-run", "--as-of", AS_OF,
         ).stdout)
         by_url = {item["source_uri"].rsplit("/", 1)[1]: item for item in pulled["results"]}
-        self.assertEqual(by_url["BIZ-001.v001.json"]["status"], "would_import")
+        # The correctly labelled copy is the record published from this registry, so it is already held.
+        self.assertEqual(by_url["BIZ-001.v001.json"]["status"], "unchanged")
         self.assertEqual(by_url["BIZ-001.unlabelled.json"]["status"], "rejected")
         self.assertIn("no Purview retention label", by_url["BIZ-001.unlabelled.json"]["reason"])
         self.assertIn("labelled 'General'", by_url["BIZ-001.other.json"]["reason"])

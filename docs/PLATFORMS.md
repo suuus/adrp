@@ -114,6 +114,9 @@ adrp pull --registry .github/decisions --destination .github/decisions/imported 
   are given; otherwise the snapshot is kept as `needs_review`;
 - never accepts a meta-spine: the trust anchor changes only through a reviewed
   commit to the repository;
+- reports a record already held in the registry folders, such as the committed
+  meta-spine published on the board site, as `unchanged` instead of importing
+  a duplicate;
 - writes the sidecar before the snapshot, so a concurrent reader never sees an
   unaccompanied snapshot, and re-imports if an interrupted run left only a
   sidecar.
