@@ -686,6 +686,23 @@ class NewCommandTest(unittest.TestCase):
                 answer = self.run_cli("autonomy", str(ratified.parent), "--scope", self.scope, "--action", action)
                 self.assertEqual(json.loads(answer.stdout)["outcome"], outcome)
 
+    def test_revises_drafts_the_next_version_of_the_same_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            first, second = Path(directory) / "v1.json", Path(directory) / "v2.json"
+            self.assertEqual(self.scaffold(first).returncode, 0)
+            result = self.scaffold(second, "--revises", str(first))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            earlier, revised = (json.loads(path.read_text(encoding="utf-8")) for path in (first, second))
+            self.assertEqual(revised["record_version"], 2)
+            self.assertEqual(revised["relationships"]["revises"], earlier["record_id"])
+            self.assertNotEqual(revised["record_id"], earlier["record_id"])
+            other = self.run_cli(
+                "new", "--decision-id", "ADR-OTHER", "--statement", "Something else.", "--scope", self.scope,
+                "--revises", str(first), "--output", str(Path(directory) / "other.json"),
+            )
+            self.assertEqual(other.returncode, 2)
+            self.assertIn("supersedes instead", other.stderr)
+
     def test_without_controls_is_unresolved_and_not_ratifiable(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             draft = Path(directory) / "draft.json"

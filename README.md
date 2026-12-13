@@ -124,7 +124,9 @@ adrp new --decision-id ADR-0001 --statement "…" --scope "…" \
   [--title …] [--owner …] [--authority-status user-confirmed] \
   [--proceed …] [--always-ask …] [--never …] \
   [--control GATE_ID:EVIDENCE_REQUIREMENT_ID | --no-additional-controls "basis"] \
-  [--source-uri …] --output .github/decision-drafts/ADR-0001.json   # drafts stay outside .github/decisions/
+  [--source-uri …] [--revises .github/decisions/ADR-0001/v001.json] \
+  --output .github/decision-drafts/ADR-0001.json   # drafts stay outside .github/decisions/
+# --revises drafts the next record_version of the same decision, linked to the earlier one
 adrp validate --target record.json
 adrp fingerprint --target record.json
 adrp assess --target record.json

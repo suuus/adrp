@@ -2269,6 +2269,17 @@ def scaffold_record(args: argparse.Namespace) -> dict[str, Any]:
 
 def new_command(args: argparse.Namespace) -> int:
     record = scaffold_record(args)
+    if args.revises:
+        earlier = read_record(Path(args.revises))
+        validate_record(earlier)
+        fail(
+            earlier["decision_id"] == record["decision_id"],
+            f"--revises names {earlier['decision_id']}, not {record['decision_id']}; a new decision supersedes instead",
+        )
+        record["record_version"] = earlier["record_version"] + 1
+        record["relationships"]["revises"] = earlier["record_id"]
+        if "governance" in earlier:
+            record["governance"] = earlier["governance"]
     validate_record(record)
     output = Path(args.output)
     atomic_create(output, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
@@ -2276,6 +2287,7 @@ def new_command(args: argparse.Namespace) -> int:
         "path": str(output),
         "decision_id": record["decision_id"],
         "record_id": record["record_id"],
+        "record_version": record["record_version"],
         "status": record["status"],
         "fingerprint": fingerprint(record),
         "execution_contract": record["execution_contract"]["disposition"],
@@ -3507,6 +3519,12 @@ def parser() -> argparse.ArgumentParser:
         help="classify the contract as needing no additional controls, with this basis",
     )
     new.add_argument("--source-uri", help="literal location of the source of the decision")
+    new.add_argument(
+        "--revises",
+        metavar="PATH",
+        help="earlier version of the same decision: the draft becomes its next record_version, links to it "
+        "through relationships.revises and keeps its governance block",
+    )
     new.add_argument("--output", required=True, help="new file path; never overwritten")
     new.set_defaults(handler=new_command)
 

@@ -4,6 +4,14 @@ All notable changes to ADRP will be documented here.
 
 ## 0.4.9 - 2026-12-13
 
+### Added
+
+- `adrp new --revises PATH` drafts the next version of an existing decision:
+  same `decision_id`, `record_version` one higher, `relationships.revises` set
+  to the earlier `record_id`, and its `governance` block kept. A different
+  `decision_id` is refused, because a new decision supersedes rather than
+  revises.
+
 ### Fixed
 
 - **Security:** `PROCEED` no longer matches an action that merely contains, or
